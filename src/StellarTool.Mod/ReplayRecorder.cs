@@ -30,7 +30,6 @@ namespace StellarTool.Mod
             internal string Id = Guid.NewGuid().ToString("N");
             internal long PlayedAt = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds;
             internal long AnchorTicks, AnchorChart, LastTime, Duration;
-            internal Stopwatch GameClock;
             internal int Music, Difficulty, Player;
             internal string Title, Mirror, Reason;
             internal double? Achievement;
@@ -58,13 +57,12 @@ namespace StellarTool.Mod
         }
 
         internal void Begin(int music, int difficulty, int player, string title, string mirror,
-            double chartMs, Stopwatch gameClock, IDictionary<int, long> noteTimes)
+            double chartMs, long ticks, IDictionary<int, long> noteTimes)
         {
             if (attempt != null) return;
             attempt = new Attempt {
                 Music = music, Difficulty = difficulty, Player = player, Title = title,
-                Mirror = mirror, GameClock = gameClock, AnchorTicks = gameClock?.ElapsedTicks ?? Stopwatch.GetTimestamp(),
-                AnchorChart = Math.Max(0, Units(chartMs)), Healthy = ready,
+                Mirror = mirror, AnchorTicks = ticks, AnchorChart = Units(chartMs), Healthy = ready,
                 NoteTimes = new Dictionary<int, long>(noteTimes),
             };
             attempt.Input.Add(new object[] {0L, keys, sensors});
@@ -86,7 +84,7 @@ namespace StellarTool.Mod
             if (changed) current.Input.Add(new object[] {At(current, ticks), keys, sensors});
         }
 
-        internal void Judge(int note, int timing)
+        internal void Judge(int note, int timing, long ticks)
         {
             var current = attempt;
             if (current == null) return;
@@ -95,11 +93,11 @@ namespace StellarTool.Mod
                 current.Healthy = false;
                 return;
             }
-            var now = At(current, Stopwatch.GetTimestamp());
+            var now = At(current, ticks);
             current.Judgments.Add(new[] { now, current.NoteTimes.TryGetValue(note, out var due) ? due : now, (long)timing });
         }
 
-        internal void Finish(string reason, double? achievement = null)
+        internal void Finish(string reason, long ticks, double? achievement = null)
         {
             var current = attempt;
             if (current == null) return;
@@ -111,7 +109,7 @@ namespace StellarTool.Mod
             }
             current.Reason = reason;
             current.Achievement = achievement;
-            current.Duration = At(current, Stopwatch.GetTimestamp());
+            current.Duration = At(current, ticks);
             lock (gate) sealedAttempts.Enqueue(current);
         }
 
@@ -122,7 +120,9 @@ namespace StellarTool.Mod
 
         private static long At(Attempt value, long ticks)
         {
-            long timestamp = value.AnchorChart + Units(((value.GameClock?.ElapsedTicks ?? ticks) - value.AnchorTicks) * 1000.0 / Stopwatch.Frequency);
+            // Use the same monotonic clock for input, judgments and the end of an
+            // attempt. The game's internal stopwatch can reset during play.
+            long timestamp = value.AnchorChart + Units((ticks - value.AnchorTicks) * 1000.0 / Stopwatch.Frequency);
             value.LastTime = Math.Max(value.LastTime, timestamp);
             return value.LastTime;
         }

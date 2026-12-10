@@ -9,7 +9,7 @@ using System.Threading;
 
 using HarmonyLib;
 using MelonLoader;
-[assembly: MelonInfo(typeof(StellarTool.Mod.Entry), "Stellar Tool", "0.1.1", "Stellar")]
+[assembly: MelonInfo(typeof(StellarTool.Mod.Entry), "Stellar Tool", "0.1.2", "Stellar")]
 namespace StellarTool.Mod {
 // Reflection contract is evidenced in both recovered NotesManager/NotesReader assemblies.
 // Built against verified MelonLoader 0.6.4; game-runtime coverage is recorded separately.
@@ -118,21 +118,23 @@ public sealed class Entry : MelonMod {
  static void ReplayRetry(bool __0){
   var self=current;
   if(!__0||self?.replay==null||state!="playing"||!self.replayStarted||self.replayRestarting)return;
+  var ticks=System.Diagnostics.Stopwatch.GetTimestamp();
   self.replayRestartClock=replayClock();
   self.replayRestarting=true;
-  self.replay.Finish("restart");
+  self.replay.Finish("restart",ticks);
  }
  void ReplayResult(object process){
   if(replay==null||!replayStarted||replayRestarting)return;
+  var ticks=System.Diagnostics.Stopwatch.GetTimestamp();
   double? achievement=null;
   try{
     var players=Get(process,"_userScores") as IList;
     if(players!=null&&players.Count>player&&players[player]!=null)
       achievement=Number(Get(players[player],"achivement"))/10000.0;
   }catch{}
-  replay.Finish("result",achievement);
+  replay.Finish("result",ticks,achievement);
  }
- internal static void ReplayJudge(int index,int timing){current?.replay?.Judge(index,timing);}
+ internal static void ReplayJudge(int index,int timing){current?.replay?.Judge(index,timing,System.Diagnostics.Stopwatch.GetTimestamp());}
  internal static void ReplayInput(bool available,int a,int b,ulong touch0,ulong touch1,long ticks){
   var self=current;
   if(self?.replay==null)return;
@@ -147,6 +149,7 @@ public sealed class Entry : MelonMod {
  }
  void MaybeBeginReplay(){
   var time=replayClock();
+  var ticks=System.Diagnostics.Stopwatch.GetTimestamp();
   if(replayRestarting&&time>=replayRestartClock-1)return;
   var notes=Call(TypeOf("Manager.NotesManager"),"Instance",player);
   if(notes==null)return;
@@ -174,7 +177,7 @@ public sealed class Entry : MelonMod {
    var due=ReplayRecorder.Units(Seconds(Get(note,"time"))*1000);
    if(index>=0&&due>=0&&!timings.ContainsKey(index))timings.Add(index,due);
   }
-  replay.Begin(id,difficulty,player,title??"",string.IsNullOrEmpty(mirror)?null:mirror,time,Get(TypeOf("Manager.NotesManager"),"_stopwatch") as System.Diagnostics.Stopwatch,timings);
+  replay.Begin(id,difficulty,player,title??"",string.IsNullOrEmpty(mirror)?null:mirror,time,ticks,timings);
   replayStarted=true;replayRestarting=false;
  }
  static void Release(object __instance){
