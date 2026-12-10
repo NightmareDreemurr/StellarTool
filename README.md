@@ -122,3 +122,9 @@ MELON_DIR="$PWD/dependencies/sdez170-melon064" \
 ## 许可证
 
 项目源码与文档采用 [MIT](LICENSE)。第三方构建参考和素材各自适用其许可。Web 界面使用 MiSans 字体，随附 [MiSans 许可](web/assets/MiSans-LICENSE.txt)。
+
+## Stellar Replay
+
+在 StellarApp 的「工具 → Replay」新增机台，把配对页生成的两行设置追加到 `UserData/StellarTool/bridge.cfg`。保持 Host 运行并重新启动游戏，App 会显示绑定完成。`replay_api_base` 是 HTTPS 云端地址，`replay_pairing_code` 用于首次绑定。原有 `endpoint` 和 `token` 仍用于本机桥接。
+
+绑定后按当前 `player` 自动保存单曲结算和成功触发的快速重开。断网时 Host 保留待传数据。重连后自动补传。请保管配对配置和 Host 的 `replay/` 目录，其中包含机台凭据。可在 StellarApp 解除绑定。

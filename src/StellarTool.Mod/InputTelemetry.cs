@@ -43,8 +43,11 @@ public static class InputTelemetry {
   try {
    bool ready=r.Initialized();int a=0,b=0;
    if(ready)for(int i=0;i<8;i++){if(r.Keys[0,i])a|=1<<i;if(r.Keys[1,i])b|=1<<i;}
-   r.Buffer.Publish(ready?r.Touch[0,0]:0UL,ready?r.Touch[1,0]:0UL,a,b,ready,Stopwatch.GetTimestamp());
-  } catch {r.Faulted=true;r.Buffer.Publish(0,0,0,0,false,Stopwatch.GetTimestamp());}
+   long ticks=Stopwatch.GetTimestamp();
+   ulong touch0=ready?r.Touch[0,0]:0UL,touch1=ready?r.Touch[1,0]:0UL;
+   r.Buffer.Publish(touch0,touch1,a,b,ready,ticks);
+   Entry.ReplayInput(ready,a,b,touch0,touch1,ticks);
+  } catch {r.Faulted=true;r.Buffer.Publish(0,0,0,0,false,Stopwatch.GetTimestamp());Entry.ReplayInput(false,0,0,0,0,Stopwatch.GetTimestamp());}
  }
  static object Player(int player,ulong mask,int key,bool ready) {
   return new {player,available=ready,touchAvailable=ready,keysAvailable=ready,touchMask=(ready?mask:0UL).ToString("x9",CultureInfo.InvariantCulture),keyMask=ready?key:0};

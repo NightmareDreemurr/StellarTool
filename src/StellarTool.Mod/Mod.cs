@@ -26,6 +26,12 @@ public sealed class Entry : MelonMod {
  static readonly Dictionary<Tuple<Type,string,int>,MethodInfo> Methods=new Dictionary<Tuple<Type,string,int>,MethodInfo>();
  static readonly Dictionary<string,Type> Types=new Dictionary<string,Type>();
  static Assembly gameAssembly;
+ ReplayRecorder replay;
+ bool replayStarted,replayRestarting;
+ double replayRestartClock;
+ static Func<float> replayClock;
+ Func<bool> replayPlaying;
+
  static object Get(object o,string n){if(o==null)return null;var t=o as Type??o.GetType();var key=Tuple.Create(t,n);MemberInfo m;if(!Members.TryGetValue(key,out m)){m=(MemberInfo)t.GetField(n,All)??t.GetProperty(n,All);Members[key]=m;}var f=m as FieldInfo;return f!=null?f.GetValue(o is Type?null:o):(m as PropertyInfo)?.GetValue(o is Type?null:o,null);}
  static object Call(object o,string n,params object[] args){if(o==null)return null;var t=o as Type??o.GetType();var key=Tuple.Create(t,n,args.Length);MethodInfo m;if(!Methods.TryGetValue(key,out m)){m=t.GetMethods(All).First(x=>x.Name==n&&x.GetParameters().Length==args.Length);Methods[key]=m;}return m.Invoke(o is Type?null:o,args);}
  static Type TypeOf(string n){Type t;if(Types.TryGetValue(n,out t))return t;t=gameAssembly?.GetType(n);if(t!=null)Types[n]=t;return t;}
@@ -55,6 +61,17 @@ public sealed class Entry : MelonMod {
   var file=Path.Combine("UserData","StellarTool","bridge.cfg");if(!File.Exists(file)){LoggerInstance.Error("Missing "+file+"; bridge disabled. See README.");return;}
   var cfg=File.ReadAllLines(file).Where(x=>x.Contains("=")).Select(x=>x.Split(new[]{'='},2)).ToDictionary(x=>x[0].Trim(),x=>x[1].Trim());endpoint=cfg["endpoint"];token=cfg["token"];player=cfg.ContainsKey("player")?int.Parse(cfg["player"]):0;if(player<0||player>1)throw new InvalidOperationException("player must be 0 or 1");var uri=new Uri(endpoint);if(!uri.IsLoopback||uri.Scheme!="http")throw new InvalidOperationException("Bridge must use loopback HTTP");
   var h=new HarmonyLib.Harmony("stellar.tool.readonly");
+  if(cfg.TryGetValue("replay_api_base",out var replayOrigin)&&cfg.TryGetValue("replay_pairing_code",out var replayCode)){
+   try{
+    var notes=TypeOf("Manager.NotesManager");
+    var gameplay=TypeOf("Manager.GamePlayManager");
+    var retry=gameplay?.GetMethod("SetQuickRetryFrag",All,null,new[]{typeof(bool)},null);
+    if(retry==null)throw new InvalidOperationException("replay_restart_hook_unavailable");
+    replayClock=(Func<float>)Delegate.CreateDelegate(typeof(Func<float>),notes.GetMethod("GetCurrentMsec",All));
+    h.Patch(retry,postfix:new HarmonyMethod(typeof(Entry).GetMethod(nameof(ReplayRetry),All)));
+    replay=new ReplayRecorder(new Uri(endpoint),token,replayOrigin,replayCode,message=>LoggerInstance.Warning(message));
+   } catch(Exception ex){LoggerInstance.Warning("Replay: "+ex.GetBaseException().Message);}
+  }
   foreach(var name in new[]{"Process.AdvertiseProcess","Process.EntryProcess","Process.UserDataDLProcess","Process.PlInformationProcess","Process.Information.InformationProcess","Process.ModeSelect.ModeSelectProcess","Process.MusicSelectProcess","Process.GameProcess","Process.ResultProcess"}) {
    var t=TypeOf(name);if(t==null){LoggerInstance.Warning("Game process unavailable: "+name);continue;}
    Patch(h,t,"OnStart",nameof(Start));Patch(h,t,"OnRelease",nameof(Release));
@@ -84,10 +101,81 @@ public sealed class Entry : MelonMod {
    case "InformationProcess": state="login";preparing=false;break;
    case "ModeSelectProcess": state="mode";preparing=false;break;
    case "MusicSelectProcess": state="select";selectProcess=__instance;preparing=false;break;
-   case "ResultProcess": state="result";preparing=false;break;
-   case "GameProcess": state="playing";break;
+   case "ResultProcess":
+    state="result";preparing=false;
+    current?.ReplayResult(__instance);
+    break;
+   case "GameProcess":
+    current?.ResetReplayAttempt();
+    state="playing";
+    break;
   }
   if(current!=null)current.next=DateTime.MinValue;
+ }
+ void ResetReplayAttempt(){
+  replay?.Abort();replayStarted=false;replayRestarting=false;
+ }
+ static void ReplayRetry(bool __0){
+  var self=current;
+  if(!__0||self?.replay==null||state!="playing"||!self.replayStarted||self.replayRestarting)return;
+  self.replayRestartClock=replayClock();
+  self.replayRestarting=true;
+  self.replay.Finish("restart");
+ }
+ void ReplayResult(object process){
+  if(replay==null||!replayStarted||replayRestarting)return;
+  double? achievement=null;
+  try{
+    var players=Get(process,"_userScores") as IList;
+    if(players!=null&&players.Count>player&&players[player]!=null)
+      achievement=Number(Get(players[player],"achivement"))/10000.0;
+  }catch{}
+  replay.Finish("result",achievement);
+ }
+ internal static void ReplayJudge(int index,int timing){current?.replay?.Judge(index,timing);}
+ internal static void ReplayInput(bool available,int a,int b,ulong touch0,ulong touch1,long ticks){
+  var self=current;
+  if(self?.replay==null)return;
+  try{
+   self.replay.Input(available,self.player==0?a:b,(self.player==0?touch0:touch1)&((1UL<<34)-1),ticks);
+   if(available&&state=="playing"&&(!self.replayStarted||self.replayRestarting))
+    self.MaybeBeginReplay();
+  }catch(Exception ex){
+   self.replay.Abort();self.replayStarted=true;self.replayRestarting=false;
+   self.LoggerInstance.Warning("Replay: "+ex.GetBaseException().Message);
+  }
+ }
+ void MaybeBeginReplay(){
+  var time=replayClock();
+  if(replayRestarting&&time>=replayRestartClock-1)return;
+  var notes=Call(TypeOf("Manager.NotesManager"),"Instance",player);
+  if(notes==null)return;
+  if(replayPlaying==null)
+   replayPlaying=(Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>),notes,notes.GetType().GetMethod("IsPlaying",All));
+  if(!replayPlaying())return;
+  var user=Call(InstanceOf("Manager.UserDataManager"),"GetUserData",player);
+  if(user==null||!Convert.ToBoolean(Get(user,"IsEntry")))return;
+  if(Convert.ToBoolean(Call(TypeOf("Manager.GameManager"),"IsAutoPlay")))return;
+  var reader=Call(notes,"getReader");
+  if(reader==null)return;
+  var game=TypeOf("Manager.GameManager");
+  var musicIds=Get(game,"SelectMusicID") as IList;
+  var difficulties=Get(game,"SelectDifficultyID") as IList;
+  if(musicIds==null||musicIds.Count<=player||difficulties==null||difficulties.Count<=player)return;
+  int id=Convert.ToInt32(musicIds[player]),difficulty=Convert.ToInt32(difficulties[player]);
+  if(id<0||difficulty<0||difficulty>9)return;
+  var data=Call(InstanceOf("Manager.DataManager"),"GetMusic",id);
+  var title=Convert.ToString(Get(Get(data,"name"),"str"));
+  var option=Get(user,"Option")??Get(user,"UserOption");
+  var mirror=Convert.ToString(Get(option,"MirrorMode"));
+  var timings=new Dictionary<int,long>();
+  foreach(var note in (IEnumerable)Call(reader,"GetNoteList")){
+   int index=Convert.ToInt32(Get(note,"indexNote"));
+   var due=ReplayRecorder.Units(Seconds(Get(note,"time"))*1000);
+   if(index>=0&&due>=0&&!timings.ContainsKey(index))timings.Add(index,due);
+  }
+  replay.Begin(id,difficulty,player,title??"",string.IsNullOrEmpty(mirror)?null:mirror,time,Get(TypeOf("Manager.NotesManager"),"_stopwatch") as System.Diagnostics.Stopwatch,timings);
+  replayStarted=true;replayRestarting=false;
  }
  static void Release(object __instance){
   if(!ReferenceEquals(activeProcess,__instance))return;
@@ -262,6 +350,6 @@ public sealed class Entry : MelonMod {
  var json=Json.Write(outgoing);var request=(HttpWebRequest)WebRequest.Create(endpoint);request.Method="POST";request.ContentType="application/json";request.Headers["X-Stellar-Token"]=token;request.Timeout=1000;request.ReadWriteTimeout=1000;request.Proxy=null;var bytes=System.Text.Encoding.UTF8.GetBytes(json);request.ContentLength=bytes.Length;using(var stream=request.GetRequestStream())stream.Write(bytes,0,bytes.Length);using(var response=request.GetResponse()){sentChart=response.Headers["X-Stellar-Need-Chart"]=="1"?null:fullChart;}
  }catch(Exception ex){transportError="Local HTTP publisher unavailable: "+ex.GetBaseException().Message;}Thread.Sleep(20);}}
  public override void OnLateInitializeMelon(){try{NativeButtonLeds.TryInstall(new HarmonyLib.Harmony("stellar.tool.native-led-readonly"));}catch(Exception ex){LoggerInstance.Warning("Native button LED capture unavailable: "+ex.GetBaseException().Message);}}
- public override void OnDeinitializeMelon(){InputTelemetry.Stop();running=false;sender?.Join(1200);}
+ public override void OnDeinitializeMelon(){replay?.Stop();InputTelemetry.Stop();running=false;sender?.Join(1200);}
 }
 }

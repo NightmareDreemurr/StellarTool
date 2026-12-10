@@ -1,0 +1,230 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+
+namespace StellarTool.Mod
+{
+    internal sealed class ReplayRecorder
+    {
+        private const int MaxInputStates = 65536;
+        private const int MaxJudgments = 32768;
+        private readonly string endpoint, token, origin, code, queuePath;
+        private readonly Action<string> warn;
+        private readonly object gate = new object();
+        private readonly Queue<Attempt> sealedAttempts = new Queue<Attempt>();
+        private volatile bool running = true;
+        private readonly Thread worker;
+        private Attempt attempt;
+        private bool ready;
+        private int keys;
+        private ulong sensors;
+
+        private sealed class Attempt
+        {
+            internal string Id = Guid.NewGuid().ToString("N");
+            internal long PlayedAt = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds;
+            internal long AnchorTicks, AnchorChart, LastTime, Duration;
+            internal Stopwatch GameClock;
+            internal int Music, Difficulty, Player;
+            internal string Title, Mirror, Reason;
+            internal double? Achievement;
+            internal bool Healthy;
+            internal List<object[]> Input = new List<object[]>(256);
+            internal List<long[]> Judgments = new List<long[]>(256);
+            internal Dictionary<int, long> NoteTimes = new Dictionary<int, long>();
+        }
+
+        internal ReplayRecorder(Uri localEndpoint, string token, string origin, string code, Action<string> warn)
+        {
+            if (!Uri.TryCreate(origin, UriKind.Absolute, out var cloud) || cloud.Scheme != "https" ||
+                cloud.AbsolutePath != "/" || cloud.UserInfo.Length != 0 || cloud.Query.Length != 0 || cloud.Fragment.Length != 0 ||
+                !System.Text.RegularExpressions.Regex.IsMatch(code, "^[a-f0-9]{64}$"))
+                throw new ArgumentException("Replay configuration");
+            this.endpoint = new Uri(localEndpoint, "/api/replay-ingest").AbsoluteUri;
+            this.token = token;
+            this.origin = cloud.GetLeftPart(UriPartial.Authority);
+            this.code = code;
+            this.warn = warn;
+            using (var sha = SHA256.Create())
+                queuePath = Path.Combine("UserData", "StellarTool", "replay", Hex(sha.ComputeHash(Encoding.UTF8.GetBytes(code))));
+            worker = new Thread(Work) { IsBackground = true, Name = "Stellar Replay recorder" };
+            worker.Start();
+        }
+
+        internal void Begin(int music, int difficulty, int player, string title, string mirror,
+            double chartMs, Stopwatch gameClock, IDictionary<int, long> noteTimes)
+        {
+            if (attempt != null) return;
+            attempt = new Attempt {
+                Music = music, Difficulty = difficulty, Player = player, Title = title,
+                Mirror = mirror, GameClock = gameClock, AnchorTicks = gameClock?.ElapsedTicks ?? Stopwatch.GetTimestamp(),
+                AnchorChart = Math.Max(0, Units(chartMs)), Healthy = ready,
+                NoteTimes = new Dictionary<int, long>(noteTimes),
+            };
+            attempt.Input.Add(new object[] {0L, keys, sensors});
+        }
+
+        internal void Input(bool available, int keyMask, ulong touchMask, long ticks)
+        {
+            bool changed = keyMask != keys || touchMask != sensors;
+            keys = keyMask;
+            sensors = touchMask;
+            ready = available;
+            var current = attempt;
+            if (current == null) return;
+            if (!available || current.Input.Count >= MaxInputStates)
+            {
+                current.Healthy = false;
+                return;
+            }
+            if (changed) current.Input.Add(new object[] {At(current, ticks), keys, sensors});
+        }
+
+        internal void Judge(int note, int timing)
+        {
+            var current = attempt;
+            if (current == null) return;
+            if (current.Judgments.Count >= MaxJudgments)
+            {
+                current.Healthy = false;
+                return;
+            }
+            var now = At(current, Stopwatch.GetTimestamp());
+            current.Judgments.Add(new[] { now, current.NoteTimes.TryGetValue(note, out var due) ? due : now, (long)timing });
+        }
+
+        internal void Finish(string reason, double? achievement = null)
+        {
+            var current = attempt;
+            if (current == null) return;
+            attempt = null;
+            if (!current.Healthy)
+            {
+                warn("replay_capture_incomplete");
+                return;
+            }
+            current.Reason = reason;
+            current.Achievement = achievement;
+            current.Duration = At(current, Stopwatch.GetTimestamp());
+            lock (gate) sealedAttempts.Enqueue(current);
+        }
+
+        internal void Abort() { attempt = null; }
+        internal void Stop() { running = false; worker.Join(1800); }
+
+        internal static long Units(double ms) => (long)Math.Round(ms * 100, MidpointRounding.AwayFromZero);
+
+        private static long At(Attempt value, long ticks)
+        {
+            long timestamp = value.AnchorChart + Units(((value.GameClock?.ElapsedTicks ?? ticks) - value.AnchorTicks) * 1000.0 / Stopwatch.Frequency);
+            value.LastTime = Math.Max(value.LastTime, timestamp);
+            return value.LastTime;
+        }
+
+        private static string Hex(byte[] bytes) => BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
+
+        private string ChartRevision(Attempt attempt)
+        {
+            try
+            {
+                string stem = attempt.Music.ToString("D6");
+                string filename = stem + "_" + attempt.Difficulty.ToString("D2") + ".ma2";
+                string root = Path.Combine("Sinmai_Data", "StreamingAssets");
+                if (!Directory.Exists(root)) return null;
+                string accepted = null;
+                using (var sha = SHA256.Create())
+                {
+                    foreach (string opt in Directory.GetDirectories(root))
+                    {
+                        string filePath = Path.Combine(opt, "music", "music" + stem, filename);
+                        if (!File.Exists(filePath)) continue;
+                        using (var file = File.OpenRead(filePath))
+                        {
+                            string candidate = Hex(sha.ComputeHash(file));
+                            if (accepted != null && candidate != accepted) return null;
+                            accepted = candidate;
+                        }
+                    }
+                }
+                return accepted;
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
+
+        private void Work()
+        {
+            bool configured = false;
+            while (true)
+            {
+                try
+                {
+                    Directory.CreateDirectory(queuePath);
+                    Attempt next;
+                    lock (gate) next = sealedAttempts.Count == 0 ? null : sealedAttempts.Peek();
+                    if (next != null)
+                    {
+                        var replay = new {
+                            id = next.Id, version = 1, playedAt = next.PlayedAt, duration = next.Duration,
+                            reason = next.Reason, musicId = next.Music, difficulty = next.Difficulty,
+                            chartSide = "", chartRevision = ChartRevision(next), player = next.Player,
+                            mirror = next.Mirror, title = next.Title, achievement = next.Achievement,
+                            inputStates = next.Input, judgments = next.Judgments,
+                        };
+                        string path = Path.Combine(queuePath, next.Id + ".json");
+                        if (!File.Exists(path))
+                        {
+                            File.WriteAllText(path + ".tmp", Json.Write(replay), new UTF8Encoding(false));
+                            File.Move(path + ".tmp", path);
+                        }
+                        lock (gate) sealedAttempts.Dequeue();
+                    }
+                    if (!running)
+                    {
+                        if (next == null) return;
+                        continue;
+                    }
+                    if (!configured)
+                    {
+                        Send(null);
+                        configured = true;
+                    }
+                    foreach (var path in Directory.GetFiles(queuePath, "*.json").OrderBy(path => path, StringComparer.Ordinal))
+                    {
+                        Send(File.ReadAllText(path));
+                        File.Delete(path);
+                    }
+                }
+                catch (WebException) { configured = false; }
+                catch (IOException) { warn("replay_local_queue_unavailable"); }
+                catch (UnauthorizedAccessException) { warn("replay_local_queue_unavailable"); }
+                if (!running) return;
+                Thread.Sleep(500);
+            }
+        }
+
+        private void Send(string json)
+        {
+            var envelope = Json.Write(new { origin, code });
+            if (json != null) envelope = envelope.Substring(0, envelope.Length - 1) + ",\"record\":" + json + "}";
+            byte[] bytes = Encoding.UTF8.GetBytes(envelope);
+            var request = (HttpWebRequest)WebRequest.Create(endpoint);
+            request.Method = "POST";
+            request.ContentType = "application/json";
+            request.Headers["X-Stellar-Token"] = token;
+            request.AllowAutoRedirect = false;
+            request.Timeout = 1500;
+            request.ReadWriteTimeout = 1500;
+            request.Proxy = null;
+            request.ContentLength = bytes.Length;
+            using (var stream = request.GetRequestStream()) stream.Write(bytes, 0, bytes.Length);
+            using (request.GetResponse()) { }
+        }
+    }
+}

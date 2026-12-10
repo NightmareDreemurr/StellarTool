@@ -34,7 +34,12 @@ public static class ActualJudgeTelemetry {
  }
  static void After(object __instance,int index,bool __state){
   if(!__state||!enabled||suppress!=0)return;
-  try{Buffer.Commit(false,read(__instance,index),index,gameClock()/1000.0,autoPlay());}catch{}
+  try{
+   var committed=read(__instance,index);
+   var automated=autoPlay();
+   if(Buffer.Commit(false,committed,index,gameClock()/1000.0,automated)&&!automated)
+      Entry.ReplayJudge(index,committed.Timing);
+  }catch{}
  }
  static void FinishBegin(){suppress++;}
  static void FinishEnd(){if(suppress>0)suppress--;}
