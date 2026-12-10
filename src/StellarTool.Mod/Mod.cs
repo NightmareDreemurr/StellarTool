@@ -72,6 +72,10 @@ public sealed class Entry : MelonMod {
     replay=new ReplayRecorder(new Uri(endpoint),token,replayOrigin,replayCode,message=>LoggerInstance.Warning(message));
    } catch(Exception ex){LoggerInstance.Warning("Replay: "+ex.GetBaseException().Message);}
   }
+  if(replay!=null){
+   try{ReplaySlideTelemetry.Start(h,TypeOf);}
+   catch(Exception ex){LoggerInstance.Warning("Replay: "+ex.GetBaseException().Message);}
+  }
   foreach(var name in new[]{"Process.AdvertiseProcess","Process.EntryProcess","Process.UserDataDLProcess","Process.PlInformationProcess","Process.Information.InformationProcess","Process.ModeSelect.ModeSelectProcess","Process.MusicSelectProcess","Process.GameProcess","Process.ResultProcess"}) {
    var t=TypeOf(name);if(t==null){LoggerInstance.Warning("Game process unavailable: "+name);continue;}
    Patch(h,t,"OnStart",nameof(Start));Patch(h,t,"OnRelease",nameof(Release));
@@ -133,6 +137,11 @@ public sealed class Entry : MelonMod {
       achievement=Number(Get(players[player],"achivement"))/10000.0;
   }catch{}
   replay.Finish("result",ticks,achievement);
+ }
+ internal static bool IsReplayRecording => current?.replay?.IsRecording==true;
+ internal static bool IsReplayMonitor(int monitor) => current?.player==monitor;
+ internal static void ReplaySlide(int index,int hidden,int total,bool ended){
+  current?.replay?.Slide(index,hidden,total,ended,System.Diagnostics.Stopwatch.GetTimestamp());
  }
  internal static void ReplayJudge(int index,int timing){current?.replay?.Judge(index,timing,System.Diagnostics.Stopwatch.GetTimestamp());}
  internal static void ReplayInput(bool available,int a,int b,ulong touch0,ulong touch1,long ticks){

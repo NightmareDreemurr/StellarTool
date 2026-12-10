@@ -24,7 +24,11 @@ try
     recorder.Begin(12077, 4, 0, "Fixture", null, 12.34, origin, endNote);
     recorder.Input(true, 1, 0, Stamp(origin, 0.03));
     recorder.Input(true, 0, 1, Stamp(origin, 62_000.35));
+    recorder.Slide(1, 3, 11, false, Stamp(origin, 158_209.39));
+    recorder.Slide(1, 3, 11, false, Stamp(origin, 158_209.41));
+    recorder.Slide(1, 8, 11, false, Stamp(origin, 158_209.43));
     recorder.Judge(1, 7, Stamp(origin, 158_210.11));
+    recorder.Slide(1, 0, 11, true, Stamp(origin, 158_210.12));
     recorder.Finish("result", Stamp(origin, 159_000), 99.99);
 
     var restartOrigin = Stamp(origin, 200_000);
@@ -47,10 +51,20 @@ try
     var input = completed.GetProperty("inputStates");
     Check(input[0][0].GetInt64() == 0 && input[1][0].GetInt64() == 1237L &&
         input[2][0].GetInt64() == 6_201_269L, "Input timestamps must share the song clock at 0.01 ms resolution");
+    Check(completed.GetProperty("version").GetInt32() == 2 &&
+        completed.GetProperty("noteCount").GetInt32() == 2, "Native note indices are zero-based");
+    var slide = completed.GetProperty("slideProgress");
+    Check(slide.GetArrayLength() == 3 && slide[0][0].GetInt64() == 15_822_173L &&
+        slide[0][1].GetInt32() == 1 && slide[0][2].GetInt32() == 3 &&
+        slide[1][2].GetInt32() == 8 && slide[1][3].GetInt32() == 11 &&
+        slide[2][0].GetInt64() == 15_822_246L && slide[2][2].GetInt32() == 8 &&
+        slide[2][4].GetBoolean(), "Record native changes and cleanup, without repeats or artificial completion");
     var judgment = completed.GetProperty("judgments")[0];
     Check(judgment[0].GetInt64() == 15_822_245L &&
-        judgment[1].GetInt64() == 15_822_000L, "The observed judgment time and its note time both survive");
+        judgment[1].GetInt64() == 15_822_000L && judgment[3].GetInt32() == 1, "The observed judgment time and its note time both survive");
     var firstRestart = rows.Single(row => row.GetProperty("duration").GetInt64() == 6_500_100L);
+    Check(firstRestart.GetProperty("slideProgress").GetArrayLength() == 0,
+        "Restart must not carry over the previous slide states");
     Check(firstRestart.GetProperty("inputStates")[1][0].GetInt64() == 0 &&
         firstRestart.GetProperty("inputStates")[2][0].GetInt64() == 6_500_046L,
         "Lead-in stays at zero and a later quick restart retains its own duration");

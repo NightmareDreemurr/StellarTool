@@ -14,6 +14,7 @@ namespace StellarTool.Mod
     {
         private const int MaxInputStates = 65536;
         private const int MaxJudgments = 32768;
+        private const int MaxSlideUpdates = 32768;
         private readonly string endpoint, token, origin, code, queuePath;
         private readonly Action<string> warn;
         private readonly object gate = new object();
@@ -36,6 +37,10 @@ namespace StellarTool.Mod
             internal bool Healthy;
             internal List<object[]> Input = new List<object[]>(256);
             internal List<long[]> Judgments = new List<long[]>(256);
+            internal List<object[]> SlideProgress = new List<object[]>(256);
+            internal Dictionary<int, (int hidden, int total, bool ended)> Slides =
+                new Dictionary<int, (int, int, bool)>();
+            internal int NoteCount;
             internal Dictionary<int, long> NoteTimes = new Dictionary<int, long>();
         }
 
@@ -56,6 +61,8 @@ namespace StellarTool.Mod
             worker.Start();
         }
 
+        internal bool IsRecording => attempt != null;
+
         internal void Begin(int music, int difficulty, int player, string title, string mirror,
             double chartMs, long ticks, IDictionary<int, long> noteTimes)
         {
@@ -64,6 +71,7 @@ namespace StellarTool.Mod
                 Music = music, Difficulty = difficulty, Player = player, Title = title,
                 Mirror = mirror, AnchorTicks = ticks, AnchorChart = Units(chartMs), Healthy = ready,
                 NoteTimes = new Dictionary<int, long>(noteTimes),
+                NoteCount = noteTimes.Keys.DefaultIfEmpty(-1).Max() + 1,
             };
             attempt.Input.Add(new object[] {0L, keys, sensors});
         }
@@ -94,7 +102,31 @@ namespace StellarTool.Mod
                 return;
             }
             var now = At(current, ticks);
-            current.Judgments.Add(new[] { now, current.NoteTimes.TryGetValue(note, out var due) ? due : now, (long)timing });
+            if (current.NoteTimes.TryGetValue(note, out var due))
+                current.Judgments.Add(new[] { now, due, (long)timing, note });
+        }
+
+        internal void Slide(int note, int hidden, int total, bool ended, long ticks)
+        {
+            var current = attempt;
+            if (current == null || total < 1 || !current.NoteTimes.ContainsKey(note)) return;
+            if (current.Slides.TryGetValue(note, out var previous))
+            {
+                if (previous.ended || previous.total != total) return;
+                hidden = Math.Max(hidden, previous.hidden);
+                if (hidden == previous.hidden && !ended) return;
+            }
+            else if (hidden == 0 && !ended)
+            {
+                return;
+            }
+            if (current.SlideProgress.Count >= MaxSlideUpdates)
+            {
+                current.Healthy = false;
+                return;
+            }
+            current.Slides[note] = (hidden, total, ended);
+            current.SlideProgress.Add(new object[] { At(current, ticks), note, hidden, total, ended });
         }
 
         internal void Finish(string reason, long ticks, double? achievement = null)
@@ -171,11 +203,12 @@ namespace StellarTool.Mod
                     if (next != null)
                     {
                         var replay = new {
-                            id = next.Id, version = 1, playedAt = next.PlayedAt, duration = next.Duration,
+                            id = next.Id, version = 2, playedAt = next.PlayedAt, duration = next.Duration,
                             reason = next.Reason, musicId = next.Music, difficulty = next.Difficulty,
                             chartSide = "", chartRevision = ChartRevision(next), player = next.Player,
                             mirror = next.Mirror, title = next.Title, achievement = next.Achievement,
                             inputStates = next.Input, judgments = next.Judgments,
+                            noteCount = next.NoteCount, slideProgress = next.SlideProgress,
                         };
                         string path = Path.Combine(queuePath, next.Id + ".json");
                         if (!File.Exists(path))
@@ -201,7 +234,11 @@ namespace StellarTool.Mod
                         File.Delete(path);
                     }
                 }
-                catch (WebException) { configured = false; }
+                catch (WebException)
+                {
+                    configured = false;
+                    if (!running) continue;
+                }
                 catch (IOException) { warn("replay_local_queue_unavailable"); }
                 catch (UnauthorizedAccessException) { warn("replay_local_queue_unavailable"); }
                 if (!running) return;
