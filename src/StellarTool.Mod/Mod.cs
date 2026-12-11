@@ -76,6 +76,8 @@ public sealed class Entry : MelonMod {
   if(replay!=null){
    try{ReplayCabinetTelemetry.BindInput(TypeOf);}
    catch(Exception ex){LoggerInstance.Warning("Replay input source unavailable: "+ex.GetBaseException().Message);}
+   try{ReplayCabinetTelemetry.Start(h,TypeOf);}
+   catch(Exception ex){LoggerInstance.Warning("Replay cabinet timing unavailable: "+ex.GetBaseException().Message);}
    try{ReplaySlideTelemetry.Start(h,TypeOf);}
    catch(Exception ex){LoggerInstance.Warning("Replay: "+ex.GetBaseException().Message);}
   }
@@ -94,7 +96,7 @@ public sealed class Entry : MelonMod {
   try {
    CalibratedHitTelemetry.Start(h,TypeOf,
     monitor=>IsReplayMonitor(monitor)&&IsReplayRecording,ReplayCabinetTelemetry.HitSource,
-    (note,source,offset,head)=>current?.replay?.Hit(note,source,offset,head));
+    (note,source,offset,head)=>ReplayHit(note,source,offset,head));
   } catch(Exception ex) {LoggerInstance.Warning("Calibrated hit timing unavailable: "+ex.GetBaseException().Message);}
   try {InputTelemetry.Start(gameAssembly,h,endpoint,token);} catch(Exception ex) {LoggerInstance.Warning("Input telemetry unavailable: "+ex.GetBaseException().Message);}
   running=true;sender=new Thread(SendLoop){IsBackground=true,Name="Stellar HTTP publisher"};sender.Start();
@@ -154,6 +156,16 @@ public sealed class Entry : MelonMod {
  internal static void ReplaySlide(int index,int hidden,int total,bool ended){
   current?.replay?.Slide(index,hidden,total,ended,System.Diagnostics.Stopwatch.GetTimestamp());
  }
+ internal static void ReplayHit(int note,int? source,double offset,bool head,bool replace=false) =>
+  current?.replay?.Hit(note,source,offset,head,replace);
+ internal static void ReplaySlideHit(int note,int source,ulong sensors) =>
+  current?.replay?.SlideHit(note,source,sensors,System.Diagnostics.Stopwatch.GetTimestamp());
+ internal static void ReplayMusicStarted(long ticks){
+  var self=current;
+  if(self?.replay==null||state!="playing")return;
+  if(!self.replay.IsRecording)self.MaybeBeginReplay();
+  self.replay.MusicStarted(ticks);
+ }
  internal static void ReplayJudge(int index,int timing){current?.replay?.Judge(index,timing,System.Diagnostics.Stopwatch.GetTimestamp());}
  internal static void ReplayInput(bool available,int a,int b,ulong touch0,ulong touch1,long ticks){
   var self=current;
@@ -162,6 +174,8 @@ public sealed class Entry : MelonMod {
    self.replay.Input(available,self.player==0?a:b,(self.player==0?touch0:touch1)&((1UL<<34)-1),ticks);
    if(available&&state=="playing"&&(!self.replayStarted||self.replayRestarting))
     self.MaybeBeginReplay();
+   if(self.replay.AwaitingMusicClock)
+    self.replay.ObserveMusic(ReplayCabinetTelemetry.MusicPosition(),System.Diagnostics.Stopwatch.GetTimestamp());
   }catch(Exception ex){
    self.replay.Abort();self.replayStarted=true;self.replayRestarting=false;
    self.LoggerInstance.Warning("Replay: "+ex.GetBaseException().Message);
@@ -170,6 +184,7 @@ public sealed class Entry : MelonMod {
  void MaybeBeginReplay(){
   var time=replayClock();
   var ticks=System.Diagnostics.Stopwatch.GetTimestamp();
+  var anchor=ReplayCabinetTelemetry.NotesPosition(time);
   if(replayRestarting&&time>=replayRestartClock-1)return;
   var notes=Call(TypeOf("Manager.NotesManager"),"Instance",player);
   if(notes==null)return;
@@ -197,7 +212,7 @@ public sealed class Entry : MelonMod {
    var due=ReplayRecorder.Units(Seconds(Get(note,"time"))*1000);
    if(index>=0&&due>=0&&!timings.ContainsKey(index))timings.Add(index,due);
   }
-  replay.Begin(id,difficulty,player,title??"",string.IsNullOrEmpty(mirror)?null:mirror,time,ticks,timings,
+  replay.Begin(id,difficulty,player,title??"",string.IsNullOrEmpty(mirror)?null:mirror,anchor,ticks,timings,
    ReadReplayTiming());
   replayStarted=true;replayRestarting=false;
  }

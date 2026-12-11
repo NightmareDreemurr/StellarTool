@@ -37,8 +37,8 @@ namespace StellarTool.Mod
             internal long AnchorTicks, AnchorChart, LastTime, Duration;
             internal int Music, Difficulty, Player;
             internal string Title, Mirror, Reason;
-            internal double? Achievement;
             internal (int a, int b, long noteDelay, uint? gameVersion)? Timing;
+            internal double? Achievement;
             internal bool Healthy;
             internal ReplayHidInput Hid;
             internal ReplayTouchSignal Signal;
@@ -47,8 +47,12 @@ namespace StellarTool.Mod
             internal List<object[]> SlideProgress = new List<object[]>(256);
             internal Dictionary<int, (int hidden, int total, bool ended)> Slides =
                 new Dictionary<int, (int, int, bool)>();
+            internal long? AudioZero;
+            internal bool AudioObserved;
             internal readonly Dictionary<int, (int? source, long? offset, bool head)> Hits =
                 new Dictionary<int, (int?, long?, bool)>();
+            internal readonly Dictionary<int, (int source, long at, ulong sensors)> SlideHits =
+                new Dictionary<int, (int, long, ulong)>();
             internal int NoteCount;
             internal Dictionary<int, long> NoteTimes = new Dictionary<int, long>();
         }
@@ -98,7 +102,8 @@ namespace StellarTool.Mod
             if (attempt != null) return;
             attempt = new Attempt {
                 Music = music, Difficulty = difficulty, Player = player, Title = title,
-                Mirror = mirror, Timing = timing, AnchorTicks = ticks, AnchorChart = Units(chartMs), Healthy = ready,
+                Mirror = mirror, Timing = timing, AnchorTicks = ticks,
+                AnchorChart = Units(chartMs), Healthy = ready,
                 NoteTimes = new Dictionary<int, long>(noteTimes),
                 NoteCount = noteTimes.Keys.DefaultIfEmpty(-1).Max() + 1,
             };
@@ -125,7 +130,7 @@ namespace StellarTool.Mod
             if (changed) current.Input.Add(new object[] {At(current, ticks), keys, sensors});
         }
 
-        internal void Hit(int note, int? source, double offsetMs, bool head)
+        internal void Hit(int note, int? source, double offsetMs, bool head, bool replace = false)
         {
             var current = attempt;
             if (current == null || !current.NoteTimes.ContainsKey(note)) return;
@@ -133,8 +138,43 @@ namespace StellarTool.Mod
             long? offset = !double.IsNaN(offsetMs) && Math.Abs(offsetMs) <= 10000
                 ? Units(offsetMs) : (long?)null;
             if (!source.HasValue && !offset.HasValue) return;
-            if (!current.Hits.ContainsKey(note))
+            if (replace || !current.Hits.ContainsKey(note))
                 current.Hits[note] = (source, offset, head && offset.HasValue);
+        }
+
+        internal void SlideHit(int note, int source, ulong activeSensors, long ticks)
+        {
+            var current = attempt;
+            if (current != null && current.NoteTimes.ContainsKey(note))
+                current.SlideHits[note] = (source, At(current, ticks), activeSensors);
+        }
+
+        internal void MusicStarted(long ticks)
+        {
+            var current = attempt;
+            if (current != null && !current.AudioZero.HasValue)
+                current.AudioZero = At(current, ticks);
+        }
+
+        internal bool AwaitingMusicClock => attempt?.AudioZero.HasValue == true && !attempt.AudioObserved;
+
+        internal void ObserveMusic(long musicMs, long ticks)
+        {
+            var current = attempt;
+            if (current == null || !AwaitingMusicClock) return;
+            long now = At(current, ticks);
+            long requested = current.AudioZero.Value;
+            if (now - requested > Units(1500))
+            {
+                current.AudioObserved = true;
+                return;
+            }
+            if (musicMs <= 0 || musicMs > 1500) return;
+            long origin = now - Units(musicMs);
+            // The engine clock updates in blocks and can be observed one game frame later.
+            if (origin < Math.Max(0, requested - Units(34))) return;
+            current.AudioZero = origin;
+            current.AudioObserved = true;
         }
 
         internal void Judge(int note, int timing, long ticks)
@@ -267,17 +307,20 @@ namespace StellarTool.Mod
                             mirror = next.Mirror, title = next.Title, achievement = next.Achievement,
                             inputStates = next.Input, judgments = next.Judgments,
                             touchSignals = encodedSignal,
+                            noteCount = next.NoteCount, slideProgress = next.SlideProgress,
+                            audioZero = next.AudioZero,
                             judgmentDetails = next.Judgments
                                 .Select(row => (int)row[3]).Distinct()
-                                .Where(next.Hits.ContainsKey)
+                                .Where(note => next.Hits.ContainsKey(note) || next.SlideHits.ContainsKey(note))
                                 .Select(note => {
-                                    var hit = next.Hits[note];
-                                    return new object[] { note, hit.source, hit.offset, hit.head, null, null };
+                                    next.Hits.TryGetValue(note, out var hit);
+                                    bool slide = next.SlideHits.TryGetValue(note, out var last);
+                                    return new object[] { note, slide ? last.source : hit.source, hit.offset,
+                                        hit.head, slide ? (long?)last.at : null, slide ? (ulong?)last.sensors : null };
                                 }).ToArray(),
                             timingAdjustments = next.Timing is { } timing
                                 ? new { timing.a, timing.b, timing.noteDelay, timing.gameVersion }
                                 : null,
-                            noteCount = next.NoteCount, slideProgress = next.SlideProgress,
                         });
                         string path = Path.Combine(queuePath, next.Id + ".json");
                         if (!File.Exists(path))
