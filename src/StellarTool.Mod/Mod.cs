@@ -69,7 +69,8 @@ public sealed class Entry : MelonMod {
     if(retry==null)throw new InvalidOperationException("replay_restart_hook_unavailable");
     replayClock=(Func<float>)Delegate.CreateDelegate(typeof(Func<float>),notes.GetMethod("GetCurrentMsec",All));
     h.Patch(retry,postfix:new HarmonyMethod(typeof(Entry).GetMethod(nameof(ReplayRetry),All)));
-    replay=new ReplayRecorder(new Uri(endpoint),token,replayOrigin,replayCode,message=>LoggerInstance.Warning(message));
+    bool recordMaimollerHid=cfg.TryGetValue("replay_maimoller_hid",out var hidSetting)&&hidSetting=="1";
+    replay=new ReplayRecorder(new Uri(endpoint),token,replayOrigin,replayCode,message=>LoggerInstance.Warning(message),recordMaimollerHid);
    } catch(Exception ex){LoggerInstance.Warning("Replay: "+ex.GetBaseException().Message);}
   }
   if(replay!=null){

@@ -7,6 +7,8 @@
   <ItemGroup>
     <Compile Include="../../src/StellarTool.Mod/ReplayRecorder.cs" Link="ReplayRecorder.cs" />
     <Compile Include="../../src/StellarTool.Mod/ReplayHidInput.cs" Link="ReplayHidInput.cs" />
+    <Compile Include="../../src/StellarTool.Mod/MaimollerSignalReader.cs" Link="MaimollerSignalReader.cs" />
+    <Compile Include="../../src/StellarTool.Mod/ReplayTouchSignal.cs" Link="ReplayTouchSignal.cs" />
     <Compile Include="../../src/StellarTool.Mod/MaimollerReplayReader.cs" Link="MaimollerReplayReader.cs" />
     <Compile Include="../../src/StellarTool.Mod/InputCaptureBuffer.cs" Link="InputCaptureBuffer.cs" />
     <Compile Include="../../src/StellarTool.Mod/Json.cs" Link="Json.cs" />

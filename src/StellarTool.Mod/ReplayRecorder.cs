@@ -13,16 +13,19 @@ namespace StellarTool.Mod
     internal sealed class ReplayRecorder
     {
         private const int MaxInputStates = 65536;
+        private const int MaxUploadBytes = 4 * 1024 * 1024;
         private const int MaxJudgments = 32768;
         private const int MaxSlideUpdates = 32768;
         private readonly string endpoint, token, origin, code, queuePath;
         private readonly Action<string> warn;
+        private readonly bool recordMaimollerHid;
         private readonly object gate = new object();
         private readonly Queue<Attempt> sealedAttempts = new Queue<Attempt>();
         private volatile bool running = true;
         private readonly Thread worker;
         private Attempt attempt;
         private MaimollerReplayReader hid;
+        private MaimollerSignalReader signal;
         private bool ready;
         private int keys;
         private ulong sensors;
@@ -37,6 +40,7 @@ namespace StellarTool.Mod
             internal double? Achievement;
             internal bool Healthy;
             internal ReplayHidInput Hid;
+            internal ReplayTouchSignal Signal;
             internal List<object[]> Input = new List<object[]>(256);
             internal List<long[]> Judgments = new List<long[]>(256);
             internal List<object[]> SlideProgress = new List<object[]>(256);
@@ -46,7 +50,8 @@ namespace StellarTool.Mod
             internal Dictionary<int, long> NoteTimes = new Dictionary<int, long>();
         }
 
-        internal ReplayRecorder(Uri localEndpoint, string token, string origin, string code, Action<string> warn)
+        internal ReplayRecorder(Uri localEndpoint, string token, string origin, string code,
+            Action<string> warn, bool recordMaimollerHid = false)
         {
             if (!Uri.TryCreate(origin, UriKind.Absolute, out var cloud) || cloud.Scheme != "https" ||
                 cloud.AbsolutePath != "/" || cloud.UserInfo.Length != 0 || cloud.Query.Length != 0 || cloud.Fragment.Length != 0 ||
@@ -57,6 +62,7 @@ namespace StellarTool.Mod
             this.origin = cloud.GetLeftPart(UriPartial.Authority);
             this.code = code;
             this.warn = warn;
+            this.recordMaimollerHid = recordMaimollerHid;
             using (var sha = SHA256.Create())
                 queuePath = Path.Combine("UserData", "StellarTool", "replay", Hex(sha.ComputeHash(Encoding.UTF8.GetBytes(code))));
             worker = new Thread(Work) { IsBackground = true, Name = "Stellar Replay recorder" };
@@ -67,14 +73,19 @@ namespace StellarTool.Mod
 
         internal void StartHid(int player)
         {
-            if (hid == null && Environment.OSVersion.Platform == PlatformID.Win32NT)
+            if (recordMaimollerHid && hid == null && Environment.OSVersion.Platform == PlatformID.Win32NT)
+            {
                 hid = new MaimollerReplayReader(player);
+                signal = new MaimollerSignalReader(player);
+            }
         }
 
         internal void StopHid()
         {
             hid?.Stop();
             hid = null;
+            signal?.Stop();
+            signal = null;
         }
 
         internal void Begin(int music, int difficulty, int player, string title, string mirror,
@@ -89,6 +100,7 @@ namespace StellarTool.Mod
             };
             attempt.Input.Add(new object[] {0L, keys, sensors});
             attempt.Hid = ReplayHidInput.TryBegin(hid?.Buffer, ticks, attempt.AnchorChart, MaxInputStates);
+            attempt.Signal = signal?.Begin(ticks, attempt.AnchorChart);
         }
 
         internal void Input(bool available, int keyMask, ulong touchMask, long ticks)
@@ -151,6 +163,7 @@ namespace StellarTool.Mod
             var current = attempt;
             if (current == null) return;
             attempt = null;
+            signal?.Detach();
             if (!current.Healthy)
             {
                 warn("replay_capture_incomplete");
@@ -161,10 +174,15 @@ namespace StellarTool.Mod
             current.Duration = At(current, ticks);
             var hidStates = current.Hid?.Finish(ticks);
             if (hidStates != null) current.Input = hidStates;
+            current.Signal?.Seal(ticks);
             lock (gate) sealedAttempts.Enqueue(current);
         }
 
-        internal void Abort() { attempt = null; }
+        internal void Abort()
+        {
+            attempt = null;
+            signal?.Detach();
+        }
         internal void Stop()
         {
             StopHid();
@@ -226,18 +244,23 @@ namespace StellarTool.Mod
                     lock (gate) next = sealedAttempts.Count == 0 ? null : sealedAttempts.Peek();
                     if (next != null)
                     {
-                        var replay = new {
+                        string Serialize(string encodedSignal) => Json.Write(new {
                             id = next.Id, version = 2, playedAt = next.PlayedAt, duration = next.Duration,
                             reason = next.Reason, musicId = next.Music, difficulty = next.Difficulty,
                             chartSide = "", chartRevision = ChartRevision(next), player = next.Player,
                             mirror = next.Mirror, title = next.Title, achievement = next.Achievement,
                             inputStates = next.Input, judgments = next.Judgments,
+                            touchSignals = encodedSignal,
                             noteCount = next.NoteCount, slideProgress = next.SlideProgress,
-                        };
+                        });
                         string path = Path.Combine(queuePath, next.Id + ".json");
                         if (!File.Exists(path))
                         {
-                            File.WriteAllText(path + ".tmp", Json.Write(replay), new UTF8Encoding(false));
+                            string encoded = next.Signal?.Encode();
+                            string replay = Serialize(encoded);
+                            if (encoded != null && Encoding.UTF8.GetByteCount(replay) > MaxUploadBytes)
+                                replay = Serialize(null);
+                            File.WriteAllText(path + ".tmp", replay, new UTF8Encoding(false));
                             File.Move(path + ".tmp", path);
                         }
                         lock (gate) sealedAttempts.Dequeue();

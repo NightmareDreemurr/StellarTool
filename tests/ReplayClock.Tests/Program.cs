@@ -11,6 +11,7 @@ static long Stamp(long origin, double elapsedMs) =>
     origin + (long)Math.Round(elapsedMs * Stopwatch.Frequency / 1000);
 
 ReplayHidTests.Run();
+ReplayTouchSignalTests.Run();
 
 var workingDirectory = Directory.GetCurrentDirectory();
 var directory = Directory.CreateTempSubdirectory("stellar-replay-clock-");

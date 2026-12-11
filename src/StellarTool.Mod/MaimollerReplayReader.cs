@@ -68,11 +68,28 @@ namespace StellarTool.Mod
 
         private void ReadDevice(PlayerDevice source, string path)
         {
+            long checkBindingAt = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 4;
+            ReadReports(path, ReportLength, () => running, (report, bytes, ticks) =>
+            {
+                if (!TryDecode(report, bytes, out int keys, out ulong sensors)) return false;
+                if (ticks >= checkBindingAt)
+                {
+                    if (!string.Equals(path, source.GetPath(), StringComparison.OrdinalIgnoreCase)) return false;
+                    checkBindingAt = ticks + Stopwatch.Frequency / 4;
+                }
+                Buffer.Publish(sensors, 0, keys, 0, true, ticks);
+                return true;
+            });
+        }
+
+        internal static void ReadReports(string path, int reportLength, Func<bool> running,
+            Func<byte[], uint, long, bool> receive)
+        {
             using (var handle = CreateFile(path, GenericRead, ShareReadWrite, IntPtr.Zero, OpenExisting, Overlapped, IntPtr.Zero))
             using (var completion = new EventWaitHandle(false, EventResetMode.ManualReset))
             {
                 if (handle.IsInvalid) return;
-                var report = new byte[ReportLength];
+                var report = new byte[reportLength];
                 var operation = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(NativeOperation)));
                 var pinned = GCHandle.Alloc(report, GCHandleType.Pinned);
                 var clean = new NativeOperation { Event = completion.SafeWaitHandle.DangerousGetHandle() };
@@ -80,24 +97,16 @@ namespace StellarTool.Mod
                 bool pending = false;
                 try
                 {
-                    long checkBindingAt = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 4;
-                    while (running)
+                    while (running())
                     {
                         completion.Reset();
                         Marshal.StructureToPtr(clean, operation, false);
-                        if (!ReadFile(handle, address, ReportLength, IntPtr.Zero, operation) &&
+                        if (!ReadFile(handle, address, (uint)reportLength, IntPtr.Zero, operation) &&
                             Marshal.GetLastWin32Error() != IoPending) return;
                         pending = true;
                         if (!GetOverlappedResultEx(handle, operation, out uint bytes, ReportTimeoutMs, false)) return;
                         pending = false;
-                        long ticks = Stopwatch.GetTimestamp();
-                        if (!TryDecode(report, bytes, out int keys, out ulong sensors)) return;
-                        if (ticks >= checkBindingAt)
-                        {
-                            if (!string.Equals(path, source.GetPath(), StringComparison.OrdinalIgnoreCase)) return;
-                            checkBindingAt = ticks + Stopwatch.Frequency / 4;
-                        }
-                        Buffer.Publish(sensors, 0, keys, 0, true, ticks);
+                        if (!receive(report, bytes, Stopwatch.GetTimestamp())) return;
                     }
                 }
                 finally
@@ -113,7 +122,7 @@ namespace StellarTool.Mod
             }
         }
 
-        private sealed class PlayerDevice
+        internal sealed class PlayerDevice
         {
             private const string Section = "AquaMai.Mods.GameSystem.MaimollerIO.MaimollerIO";
             private const string NativeType = "AquaMai.Mods.GameSystem.MaimollerIO.Libs.MaimollerDeviceNative";
