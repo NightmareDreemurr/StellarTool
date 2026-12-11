@@ -9,7 +9,7 @@ using System.Threading;
 
 using HarmonyLib;
 using MelonLoader;
-[assembly: MelonInfo(typeof(StellarTool.Mod.Entry), "Stellar Tool", "0.1.3", "Stellar")]
+[assembly: MelonInfo(typeof(StellarTool.Mod.Entry), "Stellar Tool", "0.1.4", "Stellar")]
 namespace StellarTool.Mod {
 // Reflection contract is evidenced in both recovered NotesManager/NotesReader assemblies.
 // Built against verified MelonLoader 0.6.4; game-runtime coverage is recorded separately.
