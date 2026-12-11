@@ -22,6 +22,7 @@ namespace StellarTool.Mod
         private volatile bool running = true;
         private readonly Thread worker;
         private Attempt attempt;
+        private MaimollerReplayReader hid;
         private bool ready;
         private int keys;
         private ulong sensors;
@@ -35,6 +36,7 @@ namespace StellarTool.Mod
             internal string Title, Mirror, Reason;
             internal double? Achievement;
             internal bool Healthy;
+            internal ReplayHidInput Hid;
             internal List<object[]> Input = new List<object[]>(256);
             internal List<long[]> Judgments = new List<long[]>(256);
             internal List<object[]> SlideProgress = new List<object[]>(256);
@@ -63,6 +65,18 @@ namespace StellarTool.Mod
 
         internal bool IsRecording => attempt != null;
 
+        internal void StartHid(int player)
+        {
+            if (hid == null && Environment.OSVersion.Platform == PlatformID.Win32NT)
+                hid = new MaimollerReplayReader(player);
+        }
+
+        internal void StopHid()
+        {
+            hid?.Stop();
+            hid = null;
+        }
+
         internal void Begin(int music, int difficulty, int player, string title, string mirror,
             double chartMs, long ticks, IDictionary<int, long> noteTimes)
         {
@@ -74,6 +88,7 @@ namespace StellarTool.Mod
                 NoteCount = noteTimes.Keys.DefaultIfEmpty(-1).Max() + 1,
             };
             attempt.Input.Add(new object[] {0L, keys, sensors});
+            attempt.Hid = ReplayHidInput.TryBegin(hid?.Buffer, ticks, attempt.AnchorChart, MaxInputStates);
         }
 
         internal void Input(bool available, int keyMask, ulong touchMask, long ticks)
@@ -83,6 +98,8 @@ namespace StellarTool.Mod
             sensors = touchMask;
             ready = available;
             var current = attempt;
+            if (current?.Hid == null) hid?.DiscardEdges();
+            else if (!current.Hid.Drain()) current.Hid = null;
             if (current == null) return;
             if (!available || current.Input.Count >= MaxInputStates)
             {
@@ -142,11 +159,18 @@ namespace StellarTool.Mod
             current.Reason = reason;
             current.Achievement = achievement;
             current.Duration = At(current, ticks);
+            var hidStates = current.Hid?.Finish(ticks);
+            if (hidStates != null) current.Input = hidStates;
             lock (gate) sealedAttempts.Enqueue(current);
         }
 
         internal void Abort() { attempt = null; }
-        internal void Stop() { running = false; worker.Join(1800); }
+        internal void Stop()
+        {
+            StopHid();
+            running = false;
+            worker.Join(1800);
+        }
 
         internal static long Units(double ms) => (long)Math.Round(ms * 100, MidpointRounding.AwayFromZero);
 

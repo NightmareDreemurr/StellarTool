@@ -97,7 +97,9 @@ public sealed class Entry : MelonMod {
  static void Prepare(){preparing=true;if(current!=null){current.next=DateTime.MinValue;current.OnUpdate();}}
  static void Start(object __instance){
   activeProcess=__instance;epoch++;selectProcess=null;
-  switch(__instance.GetType().Name){
+  var processName=__instance.GetType().Name;
+  if(processName!="GameProcess"&&processName!="ResultProcess")current?.replay?.StopHid();
+  switch(processName){
    case "AdvertiseProcess": state="idle";preparing=false;break;
    case "EntryProcess": state="entry";preparing=false;break;
    case "UserDataDLProcess":
@@ -108,9 +110,11 @@ public sealed class Entry : MelonMod {
    case "ResultProcess":
     state="result";preparing=false;
     current?.ReplayResult(__instance);
+    current?.replay?.StopHid();
     break;
    case "GameProcess":
     current?.ResetReplayAttempt();
+    if(current!=null)current.replay?.StartHid(current.player);
     state="playing";
     break;
   }
