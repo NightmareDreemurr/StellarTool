@@ -14,10 +14,15 @@ public static class CalibratedHitTelemetry {
  static Func<int,bool> scoreEnabled;
  static Func<float> gameClock;
  static Func<bool> autoPlay,advDemo;
+ static Func<int,bool> replayRecording;
+ static Func<object,int,bool,bool,int?> replayInputSource;
+ static Action<int,int?,double,bool> replayHit;
  static bool ready,started;
  static int suppressed;
 
- public static void Start(HarmonyLib.Harmony harmony,Func<string,Type> typeOf) {
+ public static void Start(HarmonyLib.Harmony harmony,Func<string,Type> typeOf,
+  Func<int,bool> replayRecording=null,Func<object,int,bool,bool,int?> replayInputSource=null,
+  Action<int,int?,double,bool> replayHit=null) {
   if(started)throw new InvalidOperationException("Calibrated hit adapter already started");
   ready=false;
   Type note=Required(typeOf,"Monitor.NoteBase"),hold=Required(typeOf,"Monitor.HoldNote"),
@@ -44,6 +49,9 @@ public static class CalibratedHitTelemetry {
   // Chained touch awards are game-generated; do not present them as an additional
   // physical hit offset. Optional touch samples cover direct successful hits only.
   foreach(var method in new[]{chain,finish,ghostFinish})harmony.Patch(method,prefix:Patch("SuppressBegin"),finalizer:Patch("SuppressEnd"));
+  CalibratedHitTelemetry.replayRecording=replayRecording;
+  CalibratedHitTelemetry.replayInputSource=replayInputSource;
+  CalibratedHitTelemetry.replayHit=replayHit;
   started=ready=true;
  }
  static Type Required(Func<string,Type> types,string name){var t=types(name);if(t==null)throw new InvalidOperationException("Missing game type: "+name);return t;}
@@ -57,7 +65,11 @@ public static class CalibratedHitTelemetry {
   return method;
  }
  static HarmonyMethod Patch(string name){return new HarmonyMethod(typeof(CalibratedHitTelemetry).GetMethod(name,All)){priority=Priority.Last};}
- public struct Probe {public bool Armed;public int Reader,Player,Index;}
+ public struct Probe {
+  public bool Armed,Replay;
+  public int Reader,Player,Index;
+  public int? Source;
+ }
  static void Before0(object __instance,out Probe __state){Before(__instance,0,out __state);}
  static void Before1(object __instance,out Probe __state){Before(__instance,1,out __state);}
  static void Before2(object __instance,out Probe __state){Before(__instance,2,out __state);}
@@ -68,9 +80,14 @@ public static class CalibratedHitTelemetry {
   try {
    if(autoPlay()||advDemo())return;
    var n=readers[reader](instance);bool head=reader==1||reader==2||reader==4;
-   if(n.Player<0||n.Player>1||n.Timing!=15||!Buffers[n.Player].CanProbe(n.Index,head,gameClock()/1000.0)||
+   if(n.Player<0||n.Player>1||n.Timing!=15)return;
+   bool replay=replayRecording?.Invoke(n.Player)==true;
+   if((!Buffers[n.Player].CanProbe(n.Index,head,gameClock()/1000.0)&&!replay)||
       !ReferenceEquals(n.NotesManager,currentNotes(n.Player))||!scoreEnabled(n.Player))return;
-   state=new Probe{Armed=true,Reader=reader,Player=n.Player,Index=n.Index};
+   // Judge can consume the input state. Hold the source from the judge entry and
+   // attach it only after the same note has a successful native result.
+   int? source=replay?replayInputSource?.Invoke(instance,n.Player,reader==3||reader==4,head):null;
+   state=new Probe{Armed=true,Reader=reader,Player=n.Player,Index=n.Index,Replay=replay,Source=source};
   }catch{ready=false;} // Fail closed, with no logging/I/O in the game callback.
  }
  static void After(object __instance,bool __result,Probe __state) {
@@ -85,6 +102,8 @@ public static class CalibratedHitTelemetry {
       reader==1?(n.JudgeType!=0&&n.JudgeType!=4):reader==2?(n.JudgeType!=5&&n.JudgeType!=4):n.JudgeType!=3)return;
    CalibratedHitGroup group=n.Ex||n.JudgeType==4?CalibratedHitGroup.Ex:reader==3?CalibratedHitGroup.Touch:reader==4?CalibratedHitGroup.TouchHold:CalibratedHitGroup.Standard;
    CalibratedHitKind kind=reader==0?(n.IsBreak?CalibratedHitKind.Break:CalibratedHitKind.Tap):reader==1?CalibratedHitKind.Hold:reader==2?CalibratedHitKind.BreakHold:reader==3?CalibratedHitKind.Touch:CalibratedHitKind.TouchHold;
+   if(__state.Replay&&replayRecording?.Invoke(n.Player)==true)
+    replayHit?.Invoke(n.Index,__state.Source,n.OffsetMs,reader==1||reader==2||reader==4);
    Buffers[n.Player].TryCommit(new CalibratedHitSample{Player=n.Player,NoteIndex=n.Index,Timing=n.Timing,Group=group,Kind=kind,
     HoldHead=reader==1||reader==2||reader==4,OffsetMs=n.OffsetMs,GameTime=gameClock()/1000.0});
   }catch{ready=false;}

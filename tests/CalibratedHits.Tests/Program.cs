@@ -116,6 +116,34 @@ for(int i=100;i<1000;i++){fn.NoteIndex=i;fn.JudgeResult=Timing.End;Invoke(fn);}
 alloc=GC.GetAllocatedBytesForCurrentThread();for(int i=1000;i<11000;i++){fn.NoteIndex=i;fn.JudgeResult=Timing.End;Invoke(fn);}
 Check(GC.GetAllocatedBytesForCurrentThread()==alloc,"10000 exact healthy callback pairs allocation free");
 
+// The successful judge must retain the input observed at entry, even when the
+// game consumes it by the time the postfix reads the calibrated offset.
+var replayHits=new List<(int note,int? source,double offset,bool head)>();
+int? nativeSource=2;
+Set("replayRecording",(Func<int,bool>)(player=>player==0));
+Set("replayInputSource",(Func<object,int,bool,bool,int?>)((_,player,touch,isHead)=>nativeSource));
+Set("replayHit",(Action<int,int?,double,bool>)((note,source,offset,isHead)=>replayHits.Add((note,source,offset,isHead))));
+fn.NoteIndex=11000;fn.JudgeResult=Timing.End;
+before(fn,out var replayButton);
+nativeSource=null;
+fn.JudgeTimingDiffMsec=14.26f;fn.JudgeResult=Timing.LateGreat;
+after(fn,true,replayButton);
+Check(replayHits.Single()==(11000,2,(double)14.26f,false),
+ "Replay retains the observed physical button and the native late offset");
+head.NoteIndex=11001;head.JudgeHeadResult=Timing.End;head.JudgeType=JudgeKind.Touch;
+nativeSource=24;
+beforeTouchHold(head,out var replayTouchHold);
+nativeSource=25;
+head.JudgeTimingDiffMsec=-19.75f;head.JudgeHeadResult=Timing.FastGreat;
+after(head,true,replayTouchHold);
+Check(replayHits.Last()==(11001,24,-19.75,true),
+ "Replay retains the observed sensor and native early hold head offset");
+fn.NoteIndex=11002;fn.JudgeResult=Timing.End;
+before(fn,out var missedReplay);
+fn.JudgeResult=Timing.TooLate;
+after(fn,true,missedReplay);
+Check(replayHits.Count==2,"Replay cannot infer a hit offset for a miss");
+
 // Inspect installed SDEZ metadata without loading Unity or executing game code.
 var dll=Environment.GetEnvironmentVariable("STELLAR_TEST_GAME_ASSEMBLY");
 bool metadataChecked=false;

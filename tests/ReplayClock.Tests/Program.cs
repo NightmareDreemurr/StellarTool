@@ -30,6 +30,8 @@ try
     recorder.Slide(1, 3, 11, false, Stamp(origin, 158_209.39));
     recorder.Slide(1, 3, 11, false, Stamp(origin, 158_209.41));
     recorder.Slide(1, 8, 11, false, Stamp(origin, 158_209.43));
+    recorder.Hit(1, 2, 14.26, false);
+    recorder.Hit(1, 3, 27, false);
     recorder.Judge(1, 7, Stamp(origin, 158_210.11));
     recorder.Slide(1, 0, 11, true, Stamp(origin, 158_210.12));
     recorder.Finish("result", Stamp(origin, 159_000), 99.99);
@@ -66,10 +68,17 @@ try
         slide[1][2].GetInt32() == 8 && slide[1][3].GetInt32() == 11 &&
         slide[2][0].GetInt64() == 15_822_246L && slide[2][2].GetInt32() == 8 &&
         slide[2][4].GetBoolean(), "Record native changes and cleanup, without repeats or artificial completion");
+    var hit = completed.GetProperty("judgmentDetails")[0];
+    Check(hit.GetArrayLength() == 6 && hit[0].GetInt32() == 1 && hit[1].GetInt32() == 2 &&
+        hit[2].GetInt64() == 1426 && !hit[3].GetBoolean() && hit[4].ValueKind == JsonValueKind.Null &&
+        hit[5].ValueKind == JsonValueKind.Null,
+        "Button 3 and its native +14.26 ms offset must travel together with the judged note");
     var judgment = completed.GetProperty("judgments")[0];
     Check(judgment[0].GetInt64() == 15_822_245L &&
         judgment[1].GetInt64() == 15_822_000L && judgment[3].GetInt32() == 1, "The observed judgment time and its note time both survive");
     var firstRestart = rows.Single(row => row.GetProperty("duration").GetInt64() == 6_500_100L);
+    Check(firstRestart.GetProperty("judgmentDetails").GetArrayLength() == 0,
+        "Quick Retry must not carry the previous attempt's button and offset");
     var restartTiming = firstRestart.GetProperty("timingAdjustments");
     Check(restartTiming.GetProperty("a").GetInt32() == 20 && restartTiming.GetProperty("b").GetInt32() == 18,
         "A restart must record the current timing options");

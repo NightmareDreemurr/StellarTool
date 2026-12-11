@@ -47,6 +47,8 @@ namespace StellarTool.Mod
             internal List<object[]> SlideProgress = new List<object[]>(256);
             internal Dictionary<int, (int hidden, int total, bool ended)> Slides =
                 new Dictionary<int, (int, int, bool)>();
+            internal readonly Dictionary<int, (int? source, long? offset, bool head)> Hits =
+                new Dictionary<int, (int?, long?, bool)>();
             internal int NoteCount;
             internal Dictionary<int, long> NoteTimes = new Dictionary<int, long>();
         }
@@ -121,6 +123,18 @@ namespace StellarTool.Mod
                 return;
             }
             if (changed) current.Input.Add(new object[] {At(current, ticks), keys, sensors});
+        }
+
+        internal void Hit(int note, int? source, double offsetMs, bool head)
+        {
+            var current = attempt;
+            if (current == null || !current.NoteTimes.ContainsKey(note)) return;
+            if (source < 0 || source > 41) source = null;
+            long? offset = !double.IsNaN(offsetMs) && Math.Abs(offsetMs) <= 10000
+                ? Units(offsetMs) : (long?)null;
+            if (!source.HasValue && !offset.HasValue) return;
+            if (!current.Hits.ContainsKey(note))
+                current.Hits[note] = (source, offset, head && offset.HasValue);
         }
 
         internal void Judge(int note, int timing, long ticks)
@@ -253,6 +267,13 @@ namespace StellarTool.Mod
                             mirror = next.Mirror, title = next.Title, achievement = next.Achievement,
                             inputStates = next.Input, judgments = next.Judgments,
                             touchSignals = encodedSignal,
+                            judgmentDetails = next.Judgments
+                                .Select(row => (int)row[3]).Distinct()
+                                .Where(next.Hits.ContainsKey)
+                                .Select(note => {
+                                    var hit = next.Hits[note];
+                                    return new object[] { note, hit.source, hit.offset, hit.head, null, null };
+                                }).ToArray(),
                             timingAdjustments = next.Timing is { } timing
                                 ? new { timing.a, timing.b, timing.noteDelay, timing.gameVersion }
                                 : null,

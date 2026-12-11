@@ -74,6 +74,8 @@ public sealed class Entry : MelonMod {
    } catch(Exception ex){LoggerInstance.Warning("Replay: "+ex.GetBaseException().Message);}
   }
   if(replay!=null){
+   try{ReplayCabinetTelemetry.BindInput(TypeOf);}
+   catch(Exception ex){LoggerInstance.Warning("Replay input source unavailable: "+ex.GetBaseException().Message);}
    try{ReplaySlideTelemetry.Start(h,TypeOf);}
    catch(Exception ex){LoggerInstance.Warning("Replay: "+ex.GetBaseException().Message);}
   }
@@ -89,7 +91,11 @@ public sealed class Entry : MelonMod {
   var rateType=TypeOf("Manager.UserDatas.UserRate");rateCtor4=rateType?.GetConstructor(new[]{typeof(int),typeof(int),typeof(uint),typeof(uint)});var combo=TypeOf("DB.PlayComboflagID");if(combo!=null)rateCtor5=rateType?.GetConstructor(new[]{typeof(int),typeof(int),typeof(uint),typeof(uint),combo});
   try {SettlementTelemetry.Start(h,TypeOf,Get);} catch(Exception ex) {LoggerInstance.Warning("Settlement telemetry unavailable: "+ex.GetBaseException().Message);}
   try {ActualJudgeTelemetry.Start(h,TypeOf,player);} catch(Exception ex) {LoggerInstance.Warning("Actual judgement telemetry unavailable: "+ex.GetBaseException().Message);}
-  try {CalibratedHitTelemetry.Start(h,TypeOf);} catch(Exception ex) {LoggerInstance.Warning("Calibrated hit timing unavailable: "+ex.GetBaseException().Message);}
+  try {
+   CalibratedHitTelemetry.Start(h,TypeOf,
+    monitor=>IsReplayMonitor(monitor)&&IsReplayRecording,ReplayCabinetTelemetry.HitSource,
+    (note,source,offset,head)=>current?.replay?.Hit(note,source,offset,head));
+  } catch(Exception ex) {LoggerInstance.Warning("Calibrated hit timing unavailable: "+ex.GetBaseException().Message);}
   try {InputTelemetry.Start(gameAssembly,h,endpoint,token);} catch(Exception ex) {LoggerInstance.Warning("Input telemetry unavailable: "+ex.GetBaseException().Message);}
   running=true;sender=new Thread(SendLoop){IsBackground=true,Name="Stellar HTTP publisher"};sender.Start();
   LoggerInstance.Msg("Game API compatible; Stellar bridge started");
