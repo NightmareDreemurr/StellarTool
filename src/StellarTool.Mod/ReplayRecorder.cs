@@ -38,6 +38,7 @@ namespace StellarTool.Mod
             internal int Music, Difficulty, Player;
             internal string Title, Mirror, Reason;
             internal double? Achievement;
+            internal (int a, int b, long noteDelay, uint? gameVersion)? Timing;
             internal bool Healthy;
             internal ReplayHidInput Hid;
             internal ReplayTouchSignal Signal;
@@ -89,12 +90,13 @@ namespace StellarTool.Mod
         }
 
         internal void Begin(int music, int difficulty, int player, string title, string mirror,
-            double chartMs, long ticks, IDictionary<int, long> noteTimes)
+            double chartMs, long ticks, IDictionary<int, long> noteTimes,
+            (int a, int b, long noteDelay, uint? gameVersion)? timing = null)
         {
             if (attempt != null) return;
             attempt = new Attempt {
                 Music = music, Difficulty = difficulty, Player = player, Title = title,
-                Mirror = mirror, AnchorTicks = ticks, AnchorChart = Units(chartMs), Healthy = ready,
+                Mirror = mirror, Timing = timing, AnchorTicks = ticks, AnchorChart = Units(chartMs), Healthy = ready,
                 NoteTimes = new Dictionary<int, long>(noteTimes),
                 NoteCount = noteTimes.Keys.DefaultIfEmpty(-1).Max() + 1,
             };
@@ -251,6 +253,9 @@ namespace StellarTool.Mod
                             mirror = next.Mirror, title = next.Title, achievement = next.Achievement,
                             inputStates = next.Input, judgments = next.Judgments,
                             touchSignals = encodedSignal,
+                            timingAdjustments = next.Timing is { } timing
+                                ? new { timing.a, timing.b, timing.noteDelay, timing.gameVersion }
+                                : null,
                             noteCount = next.NoteCount, slideProgress = next.SlideProgress,
                         });
                         string path = Path.Combine(queuePath, next.Id + ".json");

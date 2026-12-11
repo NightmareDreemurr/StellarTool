@@ -24,7 +24,7 @@ try
     var origin = Stopwatch.GetTimestamp();
     var endNote = new Dictionary<int, long> { [1] = 15_822_000L };
     recorder.Input(true, 0, 0, origin);
-    recorder.Begin(12077, 4, 0, "Fixture", null, 12.34, origin, endNote);
+    recorder.Begin(12077, 4, 0, "Fixture", null, 12.34, origin, endNote, (16, 27, 4333, 17100));
     recorder.Input(true, 1, 0, Stamp(origin, 0.03));
     recorder.Input(true, 0, 1, Stamp(origin, 62_000.35));
     recorder.Slide(1, 3, 11, false, Stamp(origin, 158_209.39));
@@ -35,7 +35,7 @@ try
     recorder.Finish("result", Stamp(origin, 159_000), 99.99);
 
     var restartOrigin = Stamp(origin, 200_000);
-    recorder.Begin(12077, 4, 0, "Fixture", null, -120, restartOrigin, endNote);
+    recorder.Begin(12077, 4, 0, "Fixture", null, -120, restartOrigin, endNote, (20, 18, 5000, null));
     recorder.Input(true, 4, 3, Stamp(restartOrigin, 40));
     recorder.Input(true, 0, 0, Stamp(restartOrigin, 65_120.46));
     recorder.Finish("restart", Stamp(restartOrigin, 65_121.00));
@@ -51,6 +51,10 @@ try
     Check(warnings.Count == 0 && rows.Length == 3, "All three attempts must be sealed");
     var completed = rows.Single(row => row.GetProperty("reason").GetString() == "result");
     Check(completed.GetProperty("duration").GetInt64() == 15_901_234L, "A full song must retain its duration");
+    var timing = completed.GetProperty("timingAdjustments");
+    Check(timing.GetProperty("a").GetInt32() == 16 && timing.GetProperty("b").GetInt32() == 27 &&
+        timing.GetProperty("noteDelay").GetInt64() == 4333 && timing.GetProperty("gameVersion").GetUInt32() == 17100,
+        "The cabinet's timing options must survive serialization");
     var input = completed.GetProperty("inputStates");
     Check(input[0][0].GetInt64() == 0 && input[1][0].GetInt64() == 1237L &&
         input[2][0].GetInt64() == 6_201_269L, "Input timestamps must share the song clock at 0.01 ms resolution");
@@ -66,12 +70,17 @@ try
     Check(judgment[0].GetInt64() == 15_822_245L &&
         judgment[1].GetInt64() == 15_822_000L && judgment[3].GetInt32() == 1, "The observed judgment time and its note time both survive");
     var firstRestart = rows.Single(row => row.GetProperty("duration").GetInt64() == 6_500_100L);
+    var restartTiming = firstRestart.GetProperty("timingAdjustments");
+    Check(restartTiming.GetProperty("a").GetInt32() == 20 && restartTiming.GetProperty("b").GetInt32() == 18,
+        "A restart must record the current timing options");
     Check(firstRestart.GetProperty("slideProgress").GetArrayLength() == 0,
         "Restart must not carry over the previous slide states");
     Check(firstRestart.GetProperty("inputStates")[1][0].GetInt64() == 0 &&
         firstRestart.GetProperty("inputStates")[2][0].GetInt64() == 6_500_046L,
         "Lead-in stays at zero and a later quick restart retains its own duration");
     var secondRestart = rows.Single(row => row.GetProperty("duration").GetInt64() == 80_075L);
+    Check(secondRestart.GetProperty("timingAdjustments").ValueKind == JsonValueKind.Null,
+        "A later attempt without timing metadata must not inherit it");
     Check(secondRestart.GetProperty("inputStates")[1][0].GetInt64() == 60_010L,
         "The next attempt must anchor to its new song clock");
     Console.WriteLine("Replay clock preserved elapsed time, judgments and 0.01 ms input timing across result and restart.");

@@ -191,8 +191,30 @@ public sealed class Entry : MelonMod {
    var due=ReplayRecorder.Units(Seconds(Get(note,"time"))*1000);
    if(index>=0&&due>=0&&!timings.ContainsKey(index))timings.Add(index,due);
   }
-  replay.Begin(id,difficulty,player,title??"",string.IsNullOrEmpty(mirror)?null:mirror,time,ticks,timings);
+  replay.Begin(id,difficulty,player,title??"",string.IsNullOrEmpty(mirror)?null:mirror,time,ticks,timings,
+   ReadReplayTiming());
   replayStarted=true;replayRestarting=false;
+ }
+ (int a, int b, long noteDelay, uint? gameVersion)? ReadReplayTiming()
+ {
+  try {
+   var score = Call(InstanceOf("Manager.GamePlayManager"), "GetGameScore", player, -1);
+   var option = Get(score, "UserOption");
+   var a = Get(option, "AdjustTiming");
+   var b = Get(option, "JudgeTiming");
+   var delay = Call(option, "GetAdjustMSec");
+   if (a == null || b == null || delay == null) return null;
+   var aId = Convert.ToInt32(a);
+   var bId = Convert.ToInt32(b);
+   var delayMs = Number(delay);
+   if (aId < 0 || aId > 40 || bId < 0 || bId > 40 ||
+       double.IsNaN(delayMs) || delayMs < 0 || delayMs > 200) return null;
+   var version = Get(TypeOf("MAI2System.ConstParameter"), "NowGameVersion") as uint?;
+   return (aId, bId, ReplayRecorder.Units(delayMs), version == 0 ? null : version);
+  } catch {
+   // Missing optional timing metadata must not interrupt the recording.
+   return null;
+  }
  }
  static void Release(object __instance){
   if(!ReferenceEquals(activeProcess,__instance))return;
