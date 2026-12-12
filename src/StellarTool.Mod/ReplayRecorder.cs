@@ -291,6 +291,8 @@ namespace StellarTool.Mod
         private void Work()
         {
             bool configured = false;
+            bool warnedOldHost = false;
+            long retryAfter = 0;
             while (true)
             {
                 try
@@ -339,26 +341,46 @@ namespace StellarTool.Mod
                         if (next == null) return;
                         continue;
                     }
-                    if (!configured)
+                    // Back off only the network. New plays must still be written to disk.
+                    if (Stopwatch.GetTimestamp() >= retryAfter)
                     {
-                        Send(null);
-                        configured = true;
-                    }
-                    foreach (var path in Directory.GetFiles(queuePath, "*.json").OrderBy(path => path, StringComparer.Ordinal))
-                    {
-                        Send(File.ReadAllText(path));
-                        File.Delete(path);
+                        if (!configured)
+                        {
+                            Send(null);
+                            configured = true;
+                            warnedOldHost = false;
+                        }
+                        foreach (var path in Directory.GetFiles(queuePath, "*.json").OrderBy(path => path, StringComparer.Ordinal))
+                        {
+                            if (!running) break;
+                            Send(File.ReadAllText(path));
+                            File.Delete(path);
+                        }
                     }
                 }
-                catch (WebException)
+                catch (WebException ex)
                 {
                     configured = false;
+                    using (var response = ex.Response as HttpWebResponse)
+                    {
+                        if (response?.StatusCode == HttpStatusCode.NotFound ||
+                            response?.StatusCode == HttpStatusCode.MethodNotAllowed)
+                        {
+                            if (!warnedOldHost)
+                                warn("replay_host_upgrade_required: install the matching StellarTool Web package. Recordings stay queued in UserData/StellarTool/replay.");
+                            warnedOldHost = true;
+                            retryAfter = Stopwatch.GetTimestamp() + 5 * Stopwatch.Frequency;
+                        }
+                    }
                     if (!running) continue;
                 }
-                catch (IOException) { warn("replay_local_queue_unavailable"); }
-                catch (UnauthorizedAccessException) { warn("replay_local_queue_unavailable"); }
-                if (!running) return;
-                Thread.Sleep(500);
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    warn("replay_local_queue_unavailable");
+                    if (!running) return;
+                }
+                // If shutdown raced the last request, drain sealed attempts before exiting.
+                if (running) Thread.Sleep(500);
             }
         }
 
@@ -377,7 +399,11 @@ namespace StellarTool.Mod
             request.Proxy = null;
             request.ContentLength = bytes.Length;
             using (var stream = request.GetRequestStream()) stream.Write(bytes, 0, bytes.Length);
-            using (request.GetResponse()) { }
+            using (var response = (HttpWebResponse)request.GetResponse())
+            {
+                if (response.StatusCode != HttpStatusCode.OK)
+                    throw new WebException("Replay was not acknowledged by the local Host");
+            }
         }
     }
 }

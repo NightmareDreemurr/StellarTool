@@ -9,9 +9,13 @@ public sealed class CommittedJudgeBuffer {
  public long Sequence {get{return sequence;}} public long Overwritten {get{return overwritten;}}
  public void Clear(){count=write=0;sequence=overwritten=0;}
  public bool Commit(bool wasJudged,CommittedJudge result,int index,double time,bool autoPlay=false){
+  ActualJudgeEvent actual;return TryCommit(wasJudged,result,index,time,autoPlay,out actual);
+ }
+ public bool TryCommit(bool wasJudged,CommittedJudge result,int index,double time,bool autoPlay,out ActualJudgeEvent actual){
+  actual=default(ActualJudgeEvent);
   if(wasJudged||result.Skipped||!result.Judged||index<0||result.Timing<0||result.Timing>14||double.IsNaN(time)||double.IsInfinity(time))return false;
   if(count==events.Length&&time-events[write].GameTime<1)overwritten++;
-  events[write]=new ActualJudgeEvent{AutoPlay=autoPlay,Sequence=++sequence,NoteIndex=index,Timing=result.Timing,ScoreType=result.Type,GameTime=time};
+  actual=new ActualJudgeEvent{AutoPlay=autoPlay,Sequence=++sequence,NoteIndex=index,Timing=result.Timing,ScoreType=result.Type,GameTime=time};events[write]=actual;
   write=(write+1)%events.Length;if(count<events.Length)count++;return true;
  }
  public ActualJudgeEvent[] Recent(double now){

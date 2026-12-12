@@ -9,7 +9,7 @@ using System.Threading;
 
 using HarmonyLib;
 using MelonLoader;
-[assembly: MelonInfo(typeof(StellarTool.Mod.Entry), "Stellar Tool", "0.1.4", "Stellar")]
+[assembly: MelonInfo(typeof(StellarTool.Mod.Entry), "Stellar Tool", "0.1.5", "Stellar")]
 namespace StellarTool.Mod {
 // Reflection contract is evidenced in both recovered NotesManager/NotesReader assemblies.
 // Built against verified MelonLoader 0.6.4; game-runtime coverage is recorded separately.
@@ -92,7 +92,9 @@ public sealed class Entry : MelonMod {
   }
   var rateType=TypeOf("Manager.UserDatas.UserRate");rateCtor4=rateType?.GetConstructor(new[]{typeof(int),typeof(int),typeof(uint),typeof(uint)});var combo=TypeOf("DB.PlayComboflagID");if(combo!=null)rateCtor5=rateType?.GetConstructor(new[]{typeof(int),typeof(int),typeof(uint),typeof(uint),combo});
   try {SettlementTelemetry.Start(h,TypeOf,Get);} catch(Exception ex) {LoggerInstance.Warning("Settlement telemetry unavailable: "+ex.GetBaseException().Message);}
+  try {ComboCelebrationTelemetry.Start(h,gameAssembly,player,()=>state=="playing"&&readEpoch==epoch?session:null,()=>next=DateTime.MinValue);} catch(Exception ex) {LoggerInstance.Warning("Combo celebration telemetry unavailable: "+ex.GetBaseException().Message);}
   try {ActualJudgeTelemetry.Start(h,TypeOf,player);} catch(Exception ex) {LoggerInstance.Warning("Actual judgement telemetry unavailable: "+ex.GetBaseException().Message);}
+  try {ActualJudgeTelemetry.StartFast(endpoint,token);} catch(Exception ex) {LoggerInstance.Warning("Fast judgement publisher unavailable: "+ex.GetBaseException().Message);}
   try {
    CalibratedHitTelemetry.Start(h,TypeOf,
     monitor=>IsReplayMonitor(monitor)&&IsReplayRecording,ReplayCabinetTelemetry.HitSource,
@@ -105,6 +107,7 @@ public sealed class Entry : MelonMod {
  static void Patch(HarmonyLib.Harmony h,Type t,string name,string cb){var m=GameCompatibility.ProcessCallback(t,name);if(m!=null)h.Patch(m,postfix:new HarmonyMethod(typeof(Entry).GetMethod(cb,All)));}
  static void Prepare(){preparing=true;if(current!=null){current.next=DateTime.MinValue;current.OnUpdate();}}
  static void Start(object __instance){
+  if(state=="playing"&&!ReferenceEquals(activeProcess,__instance))ActualJudgeTelemetry.Deactivate();
   activeProcess=__instance;epoch++;selectProcess=null;
   var processName=__instance.GetType().Name;
   if(processName!="GameProcess"&&processName!="ResultProcess")current?.replay?.StopHid();
@@ -122,6 +125,7 @@ public sealed class Entry : MelonMod {
     current?.replay?.StopHid();
     break;
    case "GameProcess":
+    ComboCelebrationTelemetry.Reset();
     current?.ResetReplayAttempt();
     if(current!=null)current.replay?.StartHid(current.player);
     state="playing";
@@ -239,6 +243,7 @@ public sealed class Entry : MelonMod {
  }
  static void Release(object __instance){
   if(!ReferenceEquals(activeProcess,__instance))return;
+  if(state=="playing")ActualJudgeTelemetry.Deactivate();
   if(state=="entry")state=EntryStatus(__instance);
   else if(state=="mode")state="select";
   else if(state!="login")state=preparing?"preparing":"idle";
@@ -316,7 +321,9 @@ public sealed class Entry : MelonMod {
   }else if(settlement=="settling"){song=null;}
   else if(state=="result"){if(resultEpoch!=epoch){resultEpoch=epoch;resultSong=null;try{resultSong=ReadResult(activeProcess);}catch(Exception e){transportError="Song result unavailable: "+e.GetBaseException().Message;}}song=resultSong;}else if(song!=null)lastSong=song;else if(preparing) song=lastSong;
   MarkStage("selection-card");
-  if(state=="playing"&&settlement=="none") {var reader=Call(instance,"getReader");var count=((ICollection)Call(reader,"GetNoteList")).Count;if(count!=readCount||readEpoch!=epoch||!ReferenceEquals(reader,cachedReader)||time<lastTime-0.1f){cachedReader=reader;readEpoch=epoch;readCount=count;session=Guid.NewGuid().ToString();chart=null;chartRoutine=ReadChart(reader);}lastTime=time;}else{cachedReader=null;chart=null;chartRoutine=null;}
+  var judgePhase=state=="playing"?Convert.ToString(Get(activeProcess,"_sequence")):null;
+  // StopPlay resets the note clock during the result handoff. Keep the completed session.
+  if(state=="playing"&&settlement=="none"&&judgePhase!="Release") {var reader=Call(instance,"getReader");var count=((ICollection)Call(reader,"GetNoteList")).Count;if(count!=readCount||readEpoch!=epoch||!ReferenceEquals(reader,cachedReader)||playing&&time<lastTime-0.1f){cachedReader=reader;readEpoch=epoch;readCount=count;session=Guid.NewGuid().ToString();chart=null;chartRoutine=ReadChart(reader);}if(playing)lastTime=time;}else{cachedReader=null;chart=null;chartRoutine=null;}
   object hitOffsets=null;
   if(state=="playing"&&settlement=="none"){
    try{
@@ -334,7 +341,12 @@ public sealed class Entry : MelonMod {
   if(state=="playing"&&playing&&!musicDuration.HasValue&&DateTime.UtcNow>=nextMusic){nextMusic=DateTime.UtcNow.AddSeconds(1);try{var soundType=TypeOf("Manager.SoundCtrl");var singleton=TypeOf("MAI2.Util.Singleton`1").MakeGenericType(soundType);var sound=singleton.GetProperty("Instance",BindingFlags.Public|BindingFlags.Static).GetValue(null,null);var acb=Call(sound,"GetCueSheet",1);if(acb!=null){var method=acb.GetType().GetMethods(All).First(m=>m.Name=="GetCueInfo"&&m.GetParameters().Length==2&&m.GetParameters()[0].ParameterType==typeof(int));var args=new object[]{0,null};if((bool)method.Invoke(acb,args)){var length=Number(Get(args[1],"length"));if(length>0)musicDuration=length/1000;}}}catch(Exception ex){transportError="Music duration unavailable: "+ex.GetBaseException().Message;}}
   MarkStage("audio-length");var outputState=settlement!="none"?settlement:state=="playing"&&!playing?"preparing":state=="entry"?EntryStatus(activeProcess):selectingCategory?"category":state; if(outputState=="playing")preparing=false;
   var snapshot=new Dictionary<string,object>{{"state",outputState},{"player",player},{"time",time},{"paused",!playing||!clockRunning},{"sessionId",session},{"song",song},{"category",category},{"chart",chart},{"adapterStatus","experimental-unverified-runtime"},{"musicDuration",state=="playing"?(object)musicDuration:null},{"musicDurationSource","CRI CueInfo.length milliseconds"},{"captureSliceMs",captureMs},{"sampleMs",sampleMs},{"samplePeakMs",samplePeakMs},{"lastSpike",lastSpike}};
-  var judgePhase=state=="playing"?Convert.ToString(Get(activeProcess,"_sequence")):null;
+  double? comboTimeMs;
+  var comboCelebration=ComboCelebrationTelemetry.Snapshot(session,state=="playing"&&judgePhase!="Release",out comboTimeMs);
+  if(comboCelebration!=null){
+   snapshot["comboCelebration"]=comboCelebration;
+   if(comboTimeMs.HasValue)snapshot["comboCelebrationTimeMs"]=comboTimeMs.Value;
+  }
   if(hitOffsets!=null)snapshot["hitOffsets"]=hitOffsets;
   snapshot["judgements"]=ActualJudgeTelemetry.Snapshot(session,state=="playing"&&settlement=="none"&&(judgePhase=="StartWait"||judgePhase=="Play"||judgePhase=="PlayEnd"));
   // Only primitives/arrays enter worker; never Unity/game objects off-thread.
@@ -410,6 +422,6 @@ public sealed class Entry : MelonMod {
  var json=Json.Write(outgoing);var request=(HttpWebRequest)WebRequest.Create(endpoint);request.Method="POST";request.ContentType="application/json";request.Headers["X-Stellar-Token"]=token;request.Timeout=1000;request.ReadWriteTimeout=1000;request.Proxy=null;var bytes=System.Text.Encoding.UTF8.GetBytes(json);request.ContentLength=bytes.Length;using(var stream=request.GetRequestStream())stream.Write(bytes,0,bytes.Length);using(var response=request.GetResponse()){sentChart=response.Headers["X-Stellar-Need-Chart"]=="1"?null:fullChart;}
  }catch(Exception ex){transportError="Local HTTP publisher unavailable: "+ex.GetBaseException().Message;}Thread.Sleep(20);}}
  public override void OnLateInitializeMelon(){try{NativeButtonLeds.TryInstall(new HarmonyLib.Harmony("stellar.tool.native-led-readonly"));}catch(Exception ex){LoggerInstance.Warning("Native button LED capture unavailable: "+ex.GetBaseException().Message);}}
- public override void OnDeinitializeMelon(){replay?.Stop();InputTelemetry.Stop();running=false;sender?.Join(1200);}
+ public override void OnDeinitializeMelon(){ActualJudgeTelemetry.StopFast();replay?.Stop();InputTelemetry.Stop();running=false;sender?.Join(1200);}
 }
 }

@@ -19,6 +19,7 @@ var warnings = new List<string>();
 try
 {
     Directory.SetCurrentDirectory(directory.FullName);
+    if (args.Contains("--bridge-smoke")) await ReplayBridgeTests.Run();
     var recorder = new ReplayRecorder(new Uri("http://127.0.0.1:9/api/ingest"),
         "fixture", "https://replay.invalid", new string('a', 64), warnings.Add);
     var origin = Stopwatch.GetTimestamp();

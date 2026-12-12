@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {meterFeed,msToFrames,meterOptions,tickOpacity,cursorColor,previewMeterView}from'../web/judgement-meter-model.mjs';
+import {meterFeed,msToFrames,meterPosition,TAP_GOOD_EDGE_MS,meterOptions,tickOpacity,cursorColor,previewMeterView}from'../web/judgement-meter-model.mjs';
 const snap=(events=[],extra={})=>({state:'playing',time:10,sessionId:'s',hitOffsets:{schemaVersion:1,source:'game-calibrated-hit',available:true,session:'s',attempt:1,events,...extra}});
 const e=(sequence,offsetMs=-16.666666)=>({sequence,group:'standard',gameTime:10,offsetMs});
 test('60Hz frames, not raw ms or quantised frame integer',()=>{assert.ok(Math.abs(msToFrames(-16.666666)+1)<1e-6);assert.equal(msToFrames(25),1.5);});
@@ -24,4 +24,15 @@ test('OBS preview is explicit and deterministic at any range without a real snap
  assert.deepEqual(a.ticks.map(x=>x.offsetMs),b.ticks.map(x=>x.offsetMs));
  assert.deepEqual(a.ticks.map(x=>1000-x.at),b.ticks.map(x=>2000-x.at));
  assert.ok(Math.abs(msToFrames(a.emaOffsetMs)-.7)<1e-8);
+});
+
+test('ordinary TAP GOOD limits are inclusive, with outlying hits distinguished at both edges',()=>{
+ assert.equal(TAP_GOOD_EDGE_MS,150);
+ for(const sign of [-1,1]){
+  assert.deepEqual(meterPosition(sign*150),{fraction:sign,overflow:0});
+  const inside=meterPosition(sign*149.999);
+  assert.equal(inside.overflow,0);assert.ok(Math.abs(inside.fraction-sign*(149.999/150))<1e-12);
+  assert.deepEqual(meterPosition(sign*150.001),{fraction:sign,overflow:sign});
+ }
+ assert.deepEqual(meterPosition(0),{fraction:0,overflow:0});
 });

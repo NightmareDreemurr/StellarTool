@@ -34,6 +34,12 @@ jobs:
           for suite in StellarTool NativeButtonLeds Settlement Judgement; do
             dotnet run --project "tests/${suite}.Tests" -c Release
           done
+          MELON_DIR="$PWD/dependencies/sdez170-melon064" dotnet run --project tests/CalibratedHits.Tests -c Release
+          dotnet run --project tests/ReplayClock.Tests -c Release -- --bridge-smoke
+      - name: Live input, judgement, Replay and clean shutdown
+        run: |
+          python3 tests/input-stream-smoke.py dist/host/StellarTool.Host.dll
+          python3 tests/play-stream-smoke.py dist/host/StellarTool.Host.dll
   windows-host:
     runs-on: windows-latest
     steps:

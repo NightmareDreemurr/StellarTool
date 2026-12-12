@@ -11,7 +11,11 @@ Independent community project. Not affiliated with or endorsed by SEGA.
 | 文件 | 用途 |
 | --- | --- |
 | `StellarTool.Web-win-x64.zip` | Windows x64 一键运行包，含 Host、ASP.NET Core 8 运行时、网页素材、曲目封面，以及 `mod/StellarTool.Mod.dll`。 |
-| `StellarTool.Mod.dll` | 同版游戏端适配器的单独下载，适合只更新 Mod。 |
+| `StellarTool.Mod.dll` | 同版游戏端适配器的单独下载，适合已安装同版 Host 和网页的用户。 |
+
+**从旧版升级请下载完整 Web ZIP，同步更新 Host、网页和游戏中的 Mod。** v0.1.1 及更早的 Host 没有 Replay 接口。v0.1.4 的 Host 已支持 Replay，使用实时判定推送、魂槽配置和直播庆祝仍需配套的新版 Host 和网页。
+
+升级时先退出游戏和旧 Host。将完整包解压到新目录，保留原来的 `config.json`、`bridge-token.txt` 和已有的 `replay/` 目录。将这三项复制到新目录后，再用包内的 `mod/StellarTool.Mod.dll` 替换游戏 `Mods/` 中的同名文件。保留游戏的 `UserData/StellarTool/`（含配对配置和待传录像）。启动新版 Host 和游戏后，在 OBS 中刷新浏览器源。
 
 1. 将 Web ZIP 完整解压到有写权限的目录，双击 `Start-StellarTool.cmd`，保持窗口开启。
 2. 打开 [本机管理页](http://127.0.0.1:7856/)。首次启动会在解压目录生成 `config.json` 和 `bridge-token.txt`。
@@ -75,6 +79,14 @@ Mod 的 `player=0` 和 `player=1` 分别选择 1P、2P。触摸和外键叠加�
 
 管理端口默认是 `7856`，显示端口默认是 `7857`，监听地址默认是 `127.0.0.1`。在管理界面的 `server` 配置中修改地址或端口后需重启 Host。OBS 在另一台电脑时，可将 `server.host` 改为 `0.0.0.0`，在防火墙中只向可信局域网放行显示端口，再用 Host 的局域网 IP 拼接 OBS 地址。Mod 的 `endpoint` 仍指本机回环地址。显示端公开当前输入、曲目、谱面和判定状态，勿转发到互联网或公开桥接 token。
 
+### 太鼓、判定与预览
+
+- 太鼓可用 `/rhythm?mode=taiko&showGauge=true&bpmSize=92&judgePadding=60&showTiming=true`。`showGauge` 默认开启。`bpmSize` 是左侧 BPM 栏宽，默认 0 表示自动。`judgePadding` 是栏右缘到判定圈左缘的距离，默认 4。两项单位均为 CSS 像素，可填 0–4096，实际绘制受画布宽度限制。`showTiming` 在轨道上标注即将变化的 BPM 和拍号。太鼓和角落显示会分别提示变速和变拍。
+- 太鼓将 Touch 标成菱形、EX 标成虚线，烟花 Touch 带光晕。仅收到匹配音符的成功判定时才上飞。魂槽按可见音符估算，Critical／Perfect 计 1，Great 计 0.75，Good 计 0.5，Miss 计 0。判定记录不完整时不显示估算进度，超过 80% 时变为彩虹色。关闭魂槽不改变 OBS 尺寸。
+- 游戏判定通过 `/api/play-stream` 推送，断线时由状态轮询补充。FC、FC+、AP、AP+ 庆祝跟随游戏。管理页的「直播触发」会影响已打开的太鼓直播画面，约 10 秒后自动恢复，触发操作仅限本机管理端。不会写入游戏或 Replay。
+- 管理页点击「播放测试谱面」可循环预览，再点「从头播放」或「停止测试，返回实况」。复制的展示地址不含测试参数。只在单个浏览器源测试时，可用 `/rhythm?mode=taiko&preview=true`、`/rhythm?mode=score&preview=true`、`/corner?preview=true` 或 `/sensor?preview=true&size=720`。预览 AP+ 可使用 `/rhythm?preview=true&celebration=AP%2B`。恢复实况时去掉预览参数。
+- 判定快慢保留 800 × 90 默认尺寸，`/judgement?width=400&height=90` 可切换到窄版。默认刻度为 ±9 帧（±150 ms），超出范围显示边缘箭头。
+
 ## 随附文件与本地配置
 
 | 已随仓库提供 | 需要本地准备 |
@@ -115,6 +127,11 @@ for suite in StellarTool NativeButtonLeds Settlement Judgement; do
 done
 MELON_DIR="$PWD/dependencies/sdez170-melon064" \
   dotnet run --project tests/CalibratedHits.Tests -c Release
+dotnet run --project tests/ReplayClock.Tests -c Release -- --bridge-smoke
+
+# Linux 或 macOS，先执行 sh build.sh
+python3 tests/input-stream-smoke.py dist/host/StellarTool.Host.dll
+python3 tests/play-stream-smoke.py dist/host/StellarTool.Host.dll
 ```
 
 可另设 `STELLAR_TEST_GAME_ASSEMBLY` 指向本机 `Assembly-CSharp.dll`，以额外检查游戏程序集元数据。
@@ -128,3 +145,7 @@ MELON_DIR="$PWD/dependencies/sdez170-melon064" \
 在 StellarApp 的「工具 → Replay」新增机台，把配对页生成的两行设置追加到 `UserData/StellarTool/bridge.cfg`。保持 Host 运行并重新启动游戏，App 会显示绑定完成。`replay_api_base` 是 HTTPS 云端地址，`replay_pairing_code` 用于首次绑定。原有 `endpoint` 和 `token` 仍用于本机桥接。
 
 绑定后按当前 `player` 自动保存单曲结算和成功触发的快速重开。断网时 Host 保留待传数据。重连后自动补传。请保管配对配置和 Host 的 `replay/` 目录，其中包含机台凭据。可在 StellarApp 解除绑定。
+
+配对后可在 `bridge.cfg` 另加 `replay_maimoller_hid=1` 并重启游戏，启用兼容 Maimoller 设备的 HID 触摸轨迹。默认关闭。无有效 HID 轨迹时保留游戏输入。
+
+若日志出现 `replay_host_upgrade_required`，请核对管理端口并按上方升级步骤替换 Host。此时 Mod 会在游戏目录 `UserData/StellarTool/replay/` 保留已保存的待传记录，定期重试。新版 Host 接收后再负责向云端补传。升级时请勿清空任何一端的队列或更换配对码。

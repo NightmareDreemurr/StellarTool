@@ -16,3 +16,11 @@ test('fallback does not borrow a second scoring scope or inconsistent histogram'
  assert.equal(resultLevelLabel({id:11885,difficulty:3}),'MASTER');
  assert.equal(resultLevelLabel({id:100111,difficulty:0,utageKanji:'宴'}),'宴');
 });
+
+test('settlement histogram, Avg. and UR ignore simultaneous EX, touch, touch hold and slide-tail data',()=>{
+ const noisy={count:30,meanMs:-100,populationStdDevMs:2,histogram:histogram.map(n=>n*15)};
+ const mixed={...sample,groups:{...sample.groups,ex:noisy,touch:noisy,touchHold:noisy,slideTail:noisy}};
+ assert.deepEqual(timingHistogram(mixed),timingHistogram(sample));
+ const {standard,...excluded}=mixed.groups;
+ assert.equal(timingHistogram({...mixed,groups:excluded}),null);
+});

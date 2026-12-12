@@ -196,3 +196,22 @@ test('both displays mount and react to input without the asset directory', async
     }finally{stop();}
   }
 });
+
+import {startSensorPreview} from '../web/input-overlay.mjs';
+test('sensor preview independently pulses high bits with dark intervals and stops when hidden',()=>{
+  const doc=new EventTarget();doc.hidden=false;
+  const timers=new Map(),masks=[];let seq=0;
+  const env={document:doc,setTimeout(fn,ms){const id=++seq;timers.set(id,{fn,ms});return id;},
+    clearTimeout(id){timers.delete(id);}};
+  const step=(min,max)=>{assert.equal(timers.size,1);const [id,{fn,ms}]=timers.entries().next().value;
+    assert.ok(ms>=min&&ms<=max);timers.delete(id);fn();};
+  const stop=startSensorPreview({bits:[33,0,0,35],render:m=>masks.push(m),env,random:()=>0});
+  assert.deepEqual(masks,[2**33]);
+  step(160,439);assert.equal(masks.at(-1),0);
+  step(180,519);assert.equal(masks.at(-1),1);
+  doc.hidden=true;doc.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(timers.size,0);assert.equal(masks.at(-1),0);
+  doc.hidden=false;doc.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(masks.at(-1),2**33);
+  stop();assert.equal(timers.size,0);assert.equal(masks.at(-1),0);
+});

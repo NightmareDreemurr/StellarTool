@@ -19,4 +19,31 @@ Check(!ConfigRules.Defaults()["taiko"]!["showTiming"]!.GetValue<bool>(),"timing 
 
 StellarTool.Tests.InputTests.Run();
 
+var pad = ConfigRules.Defaults();
+Check(pad["taiko"]!["judgePadding"]!.GetValue<int>()==4,"default gap after BPM panel");
+Check(pad["taiko"]!["bpmSize"]!.GetValue<int>()==0,"default automatic BPM width");
+pad["taiko"]!["judgePadding"]=60;
+pad["taiko"]!["bpmSize"]=92;
+var savedPad=ConfigRules.Validate(pad)["taiko"]!;
+Check(savedPad["judgePadding"]!.GetValue<int>()==60&&savedPad["bpmSize"]!.GetValue<int>()==92,"width and gap persist independently");
+pad["taiko"]!["judgePadding"]=0;
+Check(ConfigRules.Validate(pad)["taiko"]!["judgePadding"]!.GetValue<int>()==0,"zero gap is valid");
+foreach(var key in new[]{"judgePadding","bpmSize"}){
+ foreach(var invalid in new JsonNode?[]{JsonValue.Create(-1),JsonValue.Create(4097),JsonValue.Create(31.5),JsonValue.Create("31"),null}){
+  pad["taiko"]![key]=invalid;Reject(()=>ConfigRules.Validate(pad),"invalid "+key);
+ }
+ pad["taiko"]!.AsObject().Remove(key);
+}
+var legacyPad=ConfigRules.Validate(pad)["taiko"]!;
+Check(legacyPad["judgePadding"]!.GetValue<int>()==4&&legacyPad["bpmSize"]!.GetValue<int>()==0,"default for missing spacing fields");
+Console.WriteLine("15 Taiko spacing configuration checks passed");
+var gauge=ConfigRules.Defaults();
+Check(gauge["taiko"]!["showGauge"]!.GetValue<bool>(),"gauge enabled by default");
+gauge["taiko"]!["showGauge"]=false;
+Check(!ConfigRules.Validate(gauge)["taiko"]!["showGauge"]!.GetValue<bool>(),"gauge toggle persists");
+gauge["taiko"]!["showGauge"]="false";
+Reject(()=>ConfigRules.Validate(gauge),"gauge must be boolean");
+
+StellarTool.Tests.PlayJudgementTests.Run();
+
 StellarTool.Tests.GameCompatibilityTests.Run();

@@ -36,3 +36,35 @@ test('short quick pop settles without horizontal displacement; alpha holds then 
  assert.equal(judgeFlight(.08).alpha,1);assert.ok(judgeFlight(.2).alpha<1);
  for(let i=1;i<38;i++){const a=judgeFlight((i-1)/100),b=judgeFlight(i/100);assert.ok(b.rise>=a.rise);assert.ok(b.alpha<=a.alpha);assert.equal(b.x,undefined);}
 });
+
+test('immediate Taiko mode starts at receipt, keeps outcome continuity, and does not wait on clock skew',()=>{
+ const f=judgementFeed({immediate:true});
+ const chart={events:[{noteIndex:1},{noteIndex:2},{noteIndex:3},{noteIndex:4,connected:true}]};
+ const event=(sequence,noteIndex,timing,gameTime)=>({sequence,noteIndex,timing,gameTime});
+ const send=(events,time,sequence=events.at(-1)?.sequence??0,extra={})=>f.accept(packet(events,{sequence,...extra}),{session:'s',time,chart});
+ send([],0);assert.equal(f.gaugeRatio(chart),0);
+ send([event(1,1,7,1.08)],1);assert.equal(f.active(1)[0].shownAt,1);
+ send([event(1,1,7,1.08),event(2,2,14,1.21),event(3,3,4,1.24),event(4,4,7,1.25)],1.4);
+ assert.equal(f.gaugeRatio(chart),1.75/3);assert.deepEqual([...f.confirmedHits],[1,3]);
+ assert.equal(f.active(2.2).length,0);assert.equal(f.gaugeRatio(chart),1.75/3);
+ send([event(7,2,7,2.9)],3,7);assert.equal(f.gaugeRatio(chart),null);
+ const lastDrawnHits=f.confirmedHits;
+ send([],0,0,{epoch:2});assert.equal(f.gaugeRatio(chart),0);assert.equal(f.confirmedHits.size,0);
+ assert.deepEqual([...lastDrawnHits],[1,3]);
+});
+
+test('Taiko presents tails and unmatched judgements without confirming their chart markers',()=>{
+ const feed=judgementFeed({immediate:true});
+ const chart={events:[{noteIndex:10,type:'Star'},{noteIndex:11,type:'BreakSlide'},{noteIndex:12,type:'Tap'},{noteIndex:13,type:'Hold'}]};
+ const event=(sequence,noteIndex,scoreType)=>({sequence,noteIndex,timing:7,scoreType,gameTime:sequence/10});
+ const context={session:'s',chart};
+ feed.accept(packet([],{sequence:0}),{...context,time:0});
+ feed.accept(packet([event(1,10,2),event(2,11,3),event(3,999,0),event(4,13,1)],{sequence:4}),{...context,time:.4});
+ assert.deepEqual(feed.active(.4).map(note=>note.noteIndex),[10,11,999,13]);
+ assert.equal(feed.confirmedHits.size,0);
+ assert.equal(feed.gaugeRatio(chart),1/3);
+ feed.accept(packet([event(4,13,1),event(5,10,0),event(6,12,0)],{sequence:6}),{...context,time:.6});
+ assert.deepEqual(feed.active(.6).map(note=>note.sequence),[1,2,3,4,5,6]);
+ assert.deepEqual([...feed.confirmedHits],[10,12]);
+ assert.equal(feed.gaugeRatio(chart),1);
+});

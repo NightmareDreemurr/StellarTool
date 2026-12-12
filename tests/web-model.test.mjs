@@ -19,3 +19,22 @@ test('slide body duplicate lane is not a chord; connected excluded',()=>{const x
 test('game grid anchors retain actual offset and meter marks',()=>{const c={resolution:384,bpms:[{time:.06,tick:0,bpm:120}],meters:[{time:.06,numerator:3,denominator:4}],bars:[{time:.06,bar:1},{time:1.56,bar:2}],beats:[{time:.06,beat:1},{time:.56,beat:2},{time:1.06,beat:3},{time:1.56,beat:1}]};assert.equal(beat(c,.06).beats,0);assert.equal(musicalPosition(c,1.56).bar,2);});
 
 test('taiko timing default, saved and URL',()=>{assert.equal(config('taiko').showTiming,false);assert.equal(config('taiko',{showTiming:true}).showTiming,true);assert.equal(config('taiko',{showTiming:true},'showTiming=false').showTiming,false);assert.throws(()=>config('taiko',{},'showTiming=1'));});
+
+test('Taiko BPM width and judge gap have independent defaults and URL overrides',()=>{
+ assert.equal(config('taiko').judgePadding,4);
+ assert.equal(config('taiko',{judgePadding:null}).judgePadding,4);
+ assert.equal(config('taiko',{judgePadding:42}).judgePadding,42);
+ assert.equal(config('taiko',{judgePadding:42},'judgePadding=4096').judgePadding,4096);
+ assert.equal(config('taiko',{judgePadding:42},'judgePadding=0').judgePadding,0);
+ const configured=config('taiko',{bpmSize:75,judgePadding:8},'judgePadding=60');
+ assert.equal(configured.bpmSize,75);
+ assert.equal(configured.judgePadding,60);
+ assert.equal(config('taiko',{bpmSize:75},'bpmSize=0').bpmSize,0);
+ assert.equal(config('taiko').bpmSize,0);
+ assert.equal(config('score',{bpmSize:42,judgePadding:42},'bpmSize=900&judgePadding=999').judgePadding,undefined);
+ assert.equal(config('score',{bpmSize:42},'bpmSize=900').bpmSize,undefined);
+ assert.equal(config('corner',{},'judgePadding=42').judgePadding,undefined);
+ for(const field of ['bpmSize','judgePadding']){
+  for(const value of ['', '1.4','-1','4097','1e2','0x40','true'])assert.throws(()=>config('taiko',{},field+'='+value),new RegExp(field));
+ }
+});

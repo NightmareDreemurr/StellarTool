@@ -20,36 +20,30 @@ export function timingChanges(chart){
  }
  const events=[...byPosition.values()].sort((a,b)=>a.time-b.time);memo.set(chart,events);return events;
 }
-export function cornerTimingCue(chart,time,after=-Infinity){
- const events=timingChanges(chart);
- for(let i=upperBound(events,time)-1;i>=0;i--){
+export function timingTextCues(chart,time,after=-Infinity,style='corner'){
+ const events=timingChanges(chart),taiko=style==='taiko',duration=taiko?TAIKO_DURATION:CORNER_DURATION;
+ let bpm=null,meter=null;
+ for(let i=upperBound(events,time)-1;i>=0&&(!bpm||!meter);i--){
   const e=events[i],age=time-e.time;
-  if(age<0)continue;if(age>=CORNER_DURATION||e.time<=after)break;
-  const kind=e.cornerBpm||(e.meter?2:0);if(kind)return {kind,amount:1-age/CORNER_DURATION};
+  if(age>=duration||e.time<=after)break;
+  const fade=1-age/duration,amount=taiko?Math.sqrt(fade):fade;
+  const kind=taiko?e.bpm:e.cornerBpm;
+  if(!bpm&&kind)bpm={kind,amount};
+  if(!meter&&e.meter)meter={kind:2,amount};
  }
- return null;
+ return {bpm,meter};
+}
+export function mixTimingColor(base,palette,cue){
+ if(!cue)return base;
+ const flash=palette[cue.kind],p=cue.amount;
+ return '#'+[1,3,5,7].map(i=>{
+  const a=i===7&&base.length===7?255:parseInt(base.slice(i,i+2),16);
+  const b=i===7?255:parseInt(flash.slice(i,i+2),16);
+  return Math.round(a+(b-a)*p).toString(16).padStart(2,'0');
+ }).slice(0,base.length===7?3:4).join('');
 }
 function upperBound(events,time){
  let lo=0,hi=events.length;
  while(lo<hi){const mid=(lo+hi)>>>1;if(events[mid].time<=time)lo=mid+1;else hi=mid;}
  return lo;
-}
-export function drawTaikoTiming(ctx,chart,time,endTime,{x,tickAt,judgeX,width,top,height,after=-Infinity}){
- const events=timingChanges(chart);
- const begin=upperBound(events,time-TAIKO_DURATION);
- for(let i=begin;i<events.length&&events[i].time<=endTime;i++){
-  const e=events[i],kind=e.meter?2:e.bpm,color=TAIKO_TIMING_COLOR[kind];
-  const start=x(Number.isFinite(e.tick)?e.tick:tickAt(e.time)),end=x(tickAt(e.time+TAIKO_DURATION));
-  const left=Math.max(judgeX,start),right=Math.min(width,end);
-  if(right>left&&end>start){
-   const gradient=ctx.createLinearGradient(start,0,end,0);
-   gradient.addColorStop(0,color+'8c');gradient.addColorStop(1,color+'00');
-   ctx.fillStyle=gradient;ctx.fillRect(left,top,right-left,height);
-  }
-  const age=time-e.time;
-  if(age>=0&&age<TAIKO_DURATION&&e.time>after){
-   ctx.globalAlpha=.55*Math.sqrt(1-age/TAIKO_DURATION);
-   ctx.fillStyle=color;ctx.fillRect(0,top,judgeX,height);ctx.globalAlpha=1;
-  }
- }
 }

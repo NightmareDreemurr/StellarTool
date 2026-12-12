@@ -1,4 +1,5 @@
 import {buttonLedFrame,ledCap} from './key-led-model.mjs';
+import {keyLedCrop} from './key-led-geometry.mjs';
 import {parseInputOptions,sensorGeometry,keyLayout,inputBit,isMaskSet,playerMasks} from './input-layout.mjs?v=cad1';
 
 const freshMs=250;
@@ -195,13 +196,48 @@ async function hasLocalKeyArt(fetch,prefix){
   }catch{return false;}
 }
 
+// Preview-only pulses use the same renderer, but never consume live input.
+export function startSensorPreview({bits,render,env=globalThis,random=Math.random}){
+  const ids=[...new Set(bits)].filter(bit=>Number.isInteger(bit)&&bit>=0&&bit<34);
+  const doc=env.document;
+  let timer,stopped=false,previous=-1;
+  const pulse=()=>{
+    if(stopped||doc.hidden||!ids.length)return;
+    const pool=ids.filter(bit=>bit!==previous);
+    if(!pool.length)pool.push(previous);
+    const count=Math.min(pool.length,1+Math.floor(random()*3));
+    let mask=0;
+    for(let i=0;i<count;i++){
+      const bit=pool.splice(Math.floor(random()*pool.length),1)[0];
+      if(i===0)previous=bit;
+      mask+=2**bit;
+    }
+    render(mask);
+    timer=env.setTimeout(()=>{
+      if(stopped||doc.hidden)return;
+      render(0);
+      timer=env.setTimeout(pulse,180+Math.floor(random()*340));
+    },160+Math.floor(random()*280));
+  };
+  const visibility=()=>{
+    env.clearTimeout(timer);timer=undefined;
+    if(stopped||doc.hidden)render(0);
+    else pulse();
+  };
+  doc.addEventListener('visibilitychange',visibility);
+  visibility();
+  return ()=>{stopped=true;doc.removeEventListener('visibilitychange',visibility);visibility();};
+}
+
 if(typeof document!=='undefined')await mountInputOverlay();
 export async function mountInputOverlay(env=globalThis){
 const {document,location}=env;
 const fetch=(...args)=>env.fetch(...args);
 const sensor=location.pathname.replace(/\/$/,'')==='/sensor';
 const opts=parseInputOptions(location.search,sensor?'sensor':'keys');
-const useLeds=!sensor&&new URLSearchParams(location.search).get('ledMode')!=='legacy';
+const query=new URLSearchParams(location.search);
+const preview=sensor&&/^(?:1|true)$/i.test(query.get('preview')??'');
+const useLeds=!sensor&&query.get('ledMode')!=='legacy';
 const root=document.querySelector('#overlay');
 root.style.setProperty('--size',opts.size+'px');
 root.style.setProperty('--background',opts.background);
@@ -277,8 +313,10 @@ if(sensor){
     const i=Number(id)-1,stem='KEY_'+id.padStart(2,'0');
     if(useLeds){
       layer.className='cad-led-cap';
-      layer.style.inset='0';
-      layer.style.setProperty('--key-mask',`url("${prefix}${stem}.png")`);
+      const [x,y,w,h]=keyLedCrop[i],pct=v=>v/18+'%';
+      Object.assign(layer.style,{left:pct(x),top:pct(y),width:pct(w),height:pct(h)});
+      layer.style.setProperty('--key-mask',`url("${prefix}cropped/${stem}.png")`);
+      layer.style.setProperty('--key-rim',`url("${prefix}cropped/${stem}_rim.png")`);
     }else layer.style.setProperty('--key-mask',`url("${prefix}${stem}.png")`);
     art.append(layer);
     channels.push([layer,i]);
@@ -308,5 +346,6 @@ function render(mask,rgb=null){
   visibleMask=mask;visibleLeds=rgb;
 }
 
+if(preview)return startSensorPreview({bits:channels.map(([,bit])=>bit),render,env});
 return startInputFeed({player:opts.player,sensor,render,useLeds,env});
 }

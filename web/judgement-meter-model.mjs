@@ -1,8 +1,14 @@
 export const msToFrames=value=>value*60/1000;
+export const TAP_GOOD_EDGE_FRAMES=9;
+export const TAP_GOOD_EDGE_MS=TAP_GOOD_EDGE_FRAMES*1000/60;
+export function meterPosition(offsetMs,range=TAP_GOOD_EDGE_FRAMES){
+ const edge=range*1000/60;
+ return {fraction:Math.max(-1,Math.min(1,offsetMs/edge)),overflow:offsetMs< -edge?-1:offsetMs>edge?1:0};
+}
 export function cursorColor(value){return /^(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value??'')?'#'+value:'#ffffff';}
 export function meterOptions(params){
  const n=(key,fallback,min,max)=>{const v=Number(params.get(key));return params.has(key)&&Number.isFinite(v)?Math.max(min,Math.min(max,v)):fallback;};
- return {width:n('width',800,240,3840),height:n('height',90,70,500),range:n('range',9,1,60),preview:params.get('preview')==='true',cursorColor:cursorColor(params.get('cursorColor'))};
+ return {width:n('width',800,240,3840),height:n('height',90,70,500),range:n('range',TAP_GOOD_EDGE_FRAMES,1,60),preview:params.get('preview')==='true',cursorColor:cursorColor(params.get('cursorColor'))};
 }
 // Synthetic, static landmarks for OBS placement; never merged with live samples.
 export function previewMeterView(range,now){
